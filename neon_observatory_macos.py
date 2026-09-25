@@ -55,11 +55,12 @@ class Observatory(ctk.CTk):
         self.summary: pd.DataFrame | None = None
         self.debug: pd.DataFrame | None = None
         self.applicability: pd.DataFrame | None = None
+        self.completed_output_path = ""
         self.paths = {"reference": "", "logs": "", "custom": "", "output": ""}
         self.busy = False
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.activity: list[str] = []
-        self.file_widgets: dict[str, dict[str, ctk.CTkLabel]] = {}
+        self.file_widgets: dict[str, dict[str, ctk.CTkLabel | ctk.CTkButton]] = {}
         self.active_view = "Analysis"
         self.result_view = "Summary"
         self.result_filter = "All"
@@ -120,10 +121,11 @@ class Observatory(ctk.CTk):
         self.top_status = ctk.CTkLabel(bar, text="No analysis running", text_color=MUTED,
                                        font=ctk.CTkFont(size=13))
         self.top_status.grid(row=0, column=1, sticky="e", pady=16)
-        ctk.CTkButton(bar, text="New check", width=100, height=31, fg_color=RAISED,
-                      hover_color=BORDER, text_color=TEXT, command=self._new_check).grid(
-            row=0, column=2, sticky="e", padx=(15, 0), pady=16
+        self.new_check_button = ctk.CTkButton(
+            bar, text="New check", width=100, height=31, fg_color=RAISED,
+            hover_color=BORDER, text_color=TEXT, command=self._new_check,
         )
+        self.new_check_button.grid(row=0, column=2, sticky="e", padx=(15, 0), pady=16)
 
     def _app_menu(self) -> None:
         menu = Menu(self)
@@ -136,6 +138,8 @@ class Observatory(ctk.CTk):
                               accelerator=f"{shortcut}O")
         file_menu.add_command(label="Open Vehicle Logs…", command=self._choose_logs,
                               accelerator="⇧⌘O" if mac else "Ctrl+Shift+O")
+        file_menu.add_command(label="Save Report As…", command=self._choose_output,
+                              accelerator="⇧⌘S" if mac else "Ctrl+Shift+S")
         file_menu.add_separator()
         file_menu.add_command(label="Run Check", command=self._run, accelerator=f"{shortcut}R")
         menu.add_cascade(label="File", menu=file_menu)
@@ -143,6 +147,7 @@ class Observatory(ctk.CTk):
         self.bind_all(f"<{modifier}-n>", lambda _event: self._new_check())
         self.bind_all(f"<{modifier}-o>", lambda _event: self._choose_reference())
         self.bind_all(f"<{modifier}-Shift-O>", lambda _event: self._choose_logs())
+        self.bind_all(f"<{modifier}-Shift-S>", lambda _event: self._choose_output())
         self.bind_all(f"<{modifier}-r>", lambda _event: self._run())
 
     def _analysis_page(self) -> ctk.CTkScrollableFrame:
@@ -152,7 +157,7 @@ class Observatory(ctk.CTk):
 
         inputs = ctk.CTkFrame(page, fg_color="transparent")
         inputs.grid(row=1, column=0, sticky="ew", pady=(9, 18))
-        inputs.grid_columnconfigure((0, 1), weight=1)
+        inputs.grid_columnconfigure((0, 1), weight=1, uniform="file_columns")
         self._file_card(inputs, "reference", "1  CCS reference", "Required · CSV, TSV, or Excel",
                         0, 0, self._choose_reference)
         self._file_card(inputs, "logs", "2  Vehicle logs", "Required · standard or DBB format",
@@ -208,18 +213,22 @@ class Observatory(ctk.CTk):
         meta.grid(row=3, column=0, sticky="ew", padx=20, pady=(0, 13))
         actions = ctk.CTkFrame(card, fg_color="transparent")
         actions.grid(row=4, column=0, sticky="w", padx=20, pady=(0, 18))
-        ctk.CTkButton(actions, text="Choose file" if key != "output" else "Save as…", width=104,
-                      height=32, fg_color=RAISED, hover_color=BORDER, text_color=TEXT,
-                      command=choose).pack(side="left", padx=(0, 7))
+        choose_button = ctk.CTkButton(actions, text="Choose file" if key != "output" else "Save as…", width=104,
+                                      height=32, fg_color=RAISED, hover_color=BORDER, text_color=TEXT,
+                                      command=choose)
+        choose_button.pack(side="left", padx=(0, 7))
         ctk.CTkButton(actions, text="Preview" if key != "output" else "Open folder", width=96,
                       height=32, fg_color="transparent", border_width=1, border_color=BORDER,
                       hover_color=RAISED, text_color=TEXT,
                       command=lambda k=key: self._preview_or_open(k)).pack(side="left")
         if key == "custom":
-            ctk.CTkButton(actions, text="Remove", width=75, height=32, fg_color="transparent",
-                          hover_color=RAISED, text_color=MUTED,
-                          command=self._remove_custom).pack(side="left", padx=(7, 0))
-        self.file_widgets[key] = {"name": name, "meta": meta}
+            remove_button = ctk.CTkButton(actions, text="Remove", width=75, height=32,
+                                          fg_color="transparent", hover_color=RAISED,
+                                          text_color=MUTED, command=self._remove_custom)
+            remove_button.pack(side="left", padx=(7, 0))
+        self.file_widgets[key] = {"name": name, "meta": meta, "choose": choose_button}
+        if key == "custom":
+            self.file_widgets[key]["remove"] = remove_button
 
     def _findings_page(self) -> ctk.CTkFrame:
         page = ctk.CTkFrame(self.content, fg_color=BG, corner_radius=0)
@@ -304,9 +313,12 @@ class Observatory(ctk.CTk):
         self.export_label = ctk.CTkLabel(footer, text="No workbook yet", text_color=MUTED,
                                          anchor="w", font=ctk.CTkFont(size=12))
         self.export_label.grid(row=0, column=0, sticky="ew")
-        ctk.CTkButton(footer, text="Open workbook", width=140, fg_color=ACCENT,
-                      hover_color="#78E9E2", text_color=BG,
-                      command=lambda: self._open_path(self.paths["output"])).grid(row=0, column=1)
+        self.open_workbook_button = ctk.CTkButton(
+            footer, text="Open workbook", width=140, fg_color=ACCENT,
+            hover_color="#78E9E2", text_color=BG, state="disabled",
+            command=lambda: self._open_path(self.completed_output_path),
+        )
+        self.open_workbook_button.grid(row=0, column=1)
         return page
 
     def _activity_page(self) -> ctk.CTkFrame:
@@ -363,6 +375,8 @@ class Observatory(ctk.CTk):
                              text_color=ACCENT if label == name else MUTED)
 
     def _choose_reference(self) -> None:
+        if self.busy:
+            return
         path = filedialog.askopenfilename(title="Choose CCS reference", filetypes=self._table_types())
         if not path:
             return
@@ -371,7 +385,7 @@ class Observatory(ctk.CTk):
             self.paths["reference"] = path
             self._invalidate_results()
             if not self.paths["output"]:
-                self.paths["output"] = str(Path(path).with_name(DEFAULT_OUTPUT_NAME))
+                self.paths["output"] = str(self._suggest_output_path(Path(path)))
                 self._set_file("output", "Save beside reference")
             eligible = self.reference.fillna("")
             eligible_count = int(((eligible["Report event"].astype(str).str.strip() != "") &
@@ -384,6 +398,8 @@ class Observatory(ctk.CTk):
         self._update_readiness()
 
     def _choose_logs(self) -> None:
+        if self.busy:
+            return
         path = filedialog.askopenfilename(title="Choose vehicle logs", filetypes=self._table_types())
         if not path:
             return
@@ -391,13 +407,21 @@ class Observatory(ctk.CTk):
             self.logs = load_logs_file(path)
             self.paths["logs"] = path
             self._invalidate_results()
-            suffix = Path(path).suffix.lower()
-            if suffix in {".xlsx", ".xls", ".xlsm"}:
-                raw_columns = pd.read_excel(path, nrows=0).columns
-            else:
-                raw_columns = pd.read_csv(path, sep="\t" if suffix == ".tsv" else ",", nrows=0).columns
-            source = "DBB trigger extracted" if "triggerOrContext" not in raw_columns else "Standard"
             usable = int((self.logs["triggerOrContext"].fillna("").astype(str).str.strip() != "").sum())
+            trigger_source = self.logs.get("Log trigger source")
+            if trigger_source is not None:
+                column_count = int((trigger_source == "column").sum())
+                message_count = int((trigger_source == "message").sum())
+                if column_count and message_count:
+                    source = f"{column_count:,} column + {message_count:,} JSON"
+                elif message_count:
+                    source = f"{message_count:,} JSON extracted"
+                elif column_count:
+                    source = "Trigger column"
+                else:
+                    source = "No usable triggers"
+            else:
+                source = "Trigger source unavailable"
             self._set_file("logs", f"{len(self.logs):,} rows · {usable:,} with trigger · {source}")
             self._log(f"Loaded logs: {Path(path).name} ({usable} rows with trigger)")
         except Exception as exc:
@@ -405,6 +429,8 @@ class Observatory(ctk.CTk):
         self._update_readiness()
 
     def _choose_custom(self) -> None:
+        if self.busy:
+            return
         path = filedialog.askopenfilename(title="Choose vehicle applicability", filetypes=[
             ("Applicability", "*.xml *.csv *.xlsx *.xls *.xlsm *.tsv"), ("All files", "*.*")])
         if not path:
@@ -420,9 +446,17 @@ class Observatory(ctk.CTk):
         self._update_readiness()
 
     def _choose_output(self) -> None:
-        path = filedialog.asksaveasfilename(title="Save Excel report", defaultextension=".xlsx",
-                                            filetypes=[("Excel workbook", "*.xlsx")])
+        if self.busy:
+            return
+        suggested = Path(self.paths["output"]) if self.paths["output"] else Path(DEFAULT_OUTPUT_NAME)
+        path = filedialog.asksaveasfilename(
+            title="Save Excel report", defaultextension=".xlsx",
+            initialdir=str(suggested.parent), initialfile=suggested.name,
+            filetypes=[("Excel workbook", "*.xlsx")],
+        )
         if path:
+            if path != self.paths["output"]:
+                self._invalidate_results()
             self.paths["output"] = path
             self._set_file("output", "Workbook destination")
             self._update_readiness()
@@ -461,10 +495,13 @@ class Observatory(ctk.CTk):
         self.summary = None
         self.debug = None
         self.applicability = None
+        self.completed_output_path = ""
         self.result_view = "Summary"
         self.custom_tab.configure(state="disabled", fg_color="transparent")
         self.summary_tab.configure(fg_color=RAISED)
+        self.status_menu.configure(state="normal")
         self.export_label.configure(text="Run the check to create a new workbook")
+        self.open_workbook_button.configure(state="disabled")
         for label in self.metric_labels.values():
             label.configure(text="—")
         self.found_rate.configure(text="")
@@ -474,11 +511,39 @@ class Observatory(ctk.CTk):
     def _table_types():
         return [("Tables", "*.csv *.tsv *.xlsx *.xls *.xlsm"), ("All files", "*.*")]
 
+    @staticmethod
+    def _suggest_output_path(reference_path: Path) -> Path:
+        destination = reference_path.with_name(DEFAULT_OUTPUT_NAME)
+        if not destination.exists():
+            return destination
+        for number in range(2, 1000):
+            candidate = destination.with_name(f"{destination.stem}-{number}{destination.suffix}")
+            if not candidate.exists():
+                return candidate
+        raise ValueError("Could not find an unused report filename beside the reference.")
+
+    @staticmethod
+    def _compact_filename(filename: str, limit: int = 38) -> str:
+        if len(filename) <= limit:
+            return filename
+        tail = filename[-18:]
+        return f"{filename[:limit - len(tail) - 1]}…{tail}"
+
     def _set_file(self, key: str, meta: str) -> None:
-        self.file_widgets[key]["name"].configure(text=Path(self.paths[key]).name, text_color=TEXT)
+        filename = self._compact_filename(Path(self.paths[key]).name)
+        self.file_widgets[key]["name"].configure(text=filename, text_color=TEXT)
         self.file_widgets[key]["meta"].configure(text=meta, text_color=MUTED)
 
     def _file_error(self, key: str, exc: Exception) -> None:
+        if key == "reference":
+            self.reference = None
+        elif key == "logs":
+            self.logs = None
+        elif key == "custom":
+            self.custom = None
+        self.paths[key] = ""
+        self._invalidate_results()
+        self.file_widgets[key]["name"].configure(text="No file selected", text_color=MUTED)
         self.file_widgets[key]["meta"].configure(text=f"Could not load: {exc}", text_color=ABSENT)
         self._log(f"{key.capitalize()} load failed: {exc}")
 
@@ -487,6 +552,10 @@ class Observatory(ctk.CTk):
                                           ("output", "Excel report path")) if not self.paths[key]]
         ready = self.reference is not None and self.logs is not None and bool(self.paths["output"])
         self.run_button.configure(state="normal" if ready and not self.busy else "disabled")
+        for widgets in self.file_widgets.values():
+            widgets["choose"].configure(state="disabled" if self.busy else "normal")
+        self.file_widgets["custom"]["remove"].configure(state="disabled" if self.busy else "normal")
+        self.new_check_button.configure(state="disabled" if self.busy else "normal")
         if self.busy:
             self.readiness.configure(text="Analysis running…", text_color=ACCENT)
         elif ready:
@@ -513,10 +582,17 @@ class Observatory(ctk.CTk):
         box.configure(state="disabled")
 
     def _run(self) -> None:
-        if self.busy or self.reference is None or self.logs is None:
+        if self.busy:
+            return
+        if self.reference is None or self.logs is None:
+            messagebox.showwarning("Missing files", "Load both the CCS reference and vehicle logs first.")
+            return
+        if not self.paths["output"]:
+            messagebox.showwarning("Missing output", "Choose where to save the Excel report.")
             return
         config = CheckConfig(self.paths["reference"], self.paths["logs"], self.paths["output"],
                              self.debug_enabled.get(), self.paths["custom"] or None)
+        self._invalidate_results()
         self.busy = True
         self.progress.set(0)
         self.progress_label.configure(text="Starting analysis…", text_color=MUTED)
@@ -537,7 +613,12 @@ class Observatory(ctk.CTk):
             applicability = None
             if config.custom_path:
                 try:
-                    applicability = pd.read_excel(config.output_path, sheet_name="Custom Applicability")
+                    applicability = pd.read_excel(
+                        config.output_path,
+                        sheet_name="Custom Applicability",
+                        dtype=str,
+                        keep_default_na=False,
+                    )
                 except ValueError:
                     applicability = pd.DataFrame()
             self.events.put(("done", (summary, debug, applicability, config.output_path)))
@@ -562,10 +643,12 @@ class Observatory(ctk.CTk):
                 elif kind == "done":
                     self.summary, self.debug, self.applicability, output = payload
                     self.busy = False
+                    self.completed_output_path = output
                     self.progress.set(1)
                     self.progress_label.configure(text=f"Completed · {len(self.summary):,} eligible signals")
                     self.top_status.configure(text="Check complete", text_color=FOUND)
                     self.export_label.configure(text=f"Saved: {output}")
+                    self.open_workbook_button.configure(state="normal")
                     self.custom_tab.configure(state="normal" if self.applicability is not None else "disabled")
                     self._update_readiness()
                     self._update_metrics()
@@ -664,13 +747,18 @@ class Observatory(ctk.CTk):
             return
         row = frame.loc[int(chosen[0])]
         if self.result_view == "Summary":
-            fields = ["Status", "Signal long name", "Signal short name", "Signal name", "Trigger",
+            fields = ["Reference Row", "Status", "Signal long name", "Signal short name", "Signal name", "Trigger",
                       "Trigger Occurrences", "Signal Occurrences", "Null/Empty Occurrences",
                       "Matched Key(s)", "Match Strategy", "Values Seen"]
             lines = [f"{name}\n{row.get(name, '—')}\n" for name in fields]
             if self.debug is not None and not self.debug.empty:
-                evidence = self.debug[(self.debug["Signal long name"] == row.get("Signal long name")) &
-                                      (self.debug["Trigger"] == row.get("Trigger"))]
+                if "Reference Row" in self.debug.columns and "Reference Row" in row.index:
+                    evidence = self.debug[self.debug["Reference Row"] == row["Reference Row"]]
+                else:
+                    evidence = self.debug
+                    for key in ("Signal long name", "Signal short name", "Signal name", "Trigger"):
+                        if key in evidence.columns:
+                            evidence = evidence[evidence[key] == row.get(key, "")]
                 lines.append(f"Debug evidence\n{len(evidence)} trigger occurrence rows")
                 for _, item in evidence.head(20).iterrows():
                     lines.append(f"#{item.get('Occurrence Index')} · matched {item.get('Matched Signal')} · "
@@ -679,7 +767,7 @@ class Observatory(ctk.CTk):
                 if len(evidence) > 20:
                     lines.append("Additional rows are available in the exported Debug sheet.")
         else:
-            fields = ["Status", "Custom Signal short name", "Custom Trigger", "Custom Setting",
+            fields = ["Reference Row", "Status", "Custom Signal short name", "Custom Trigger", "Custom Setting",
                       "Signal long name", "Summary Trigger", "Summary Status", "Custom Source File"]
             lines = [f"{name}\n{row.get(name, '—')}\n" for name in fields]
             lines.append("Matching rule\nCustom short name matches CCS. A matching custom trigger selects the "

@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import secrets
+import stat
 import xml.etree.ElementTree as ET
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -40,11 +44,11 @@ class CheckConfig:
 def read_table(file_path: str) -> pd.DataFrame:
     suffix = Path(file_path).suffix.lower()
     if suffix in {".xlsx", ".xls", ".xlsm"}:
-        return pd.read_excel(file_path)
+        return pd.read_excel(file_path, dtype=str, keep_default_na=False)
     if suffix == ".csv":
-        return pd.read_csv(file_path)
+        return pd.read_csv(file_path, dtype=str, keep_default_na=False)
     if suffix == ".tsv":
-        return pd.read_csv(file_path, sep="\t")
+        return pd.read_csv(file_path, sep="\t", dtype=str, keep_default_na=False)
     raise ValueError(f"Unsupported file type: {suffix}")
 
 
@@ -106,23 +110,34 @@ def normalize_reference_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df = df.rename(columns=lambda x: normalize_text(x))
 
-    trigger_source = _get_reference_trigger_source(df)
-    if trigger_source is None:
+    for target in (SIGNAL_LONG_COLUMN, SIGNAL_SHORT_COLUMN, SIGNAL_NAME_COLUMN):
+        source = _find_column_name(df, [target])
+        if source is not None and source != target and target not in df.columns:
+            df = df.rename(columns={source: target})
+
+    report_source = _find_column_name(df, [TRIGGER_COLUMN])
+    upload_source = _find_column_name(df, ["Upload condition"])
+    if report_source is None and upload_source is None:
         return df
 
-    trigger_source = normalize_text(trigger_source)
-
-    if TRIGGER_COLUMN not in df.columns:
-        df[TRIGGER_COLUMN] = df[trigger_source]
-    elif trigger_source != TRIGGER_COLUMN and trigger_source in df.columns:
-        # Keep Report event as the official engine column, but fill blanks from Upload condition.
-        report_values = df[TRIGGER_COLUMN].fillna("").astype(str).map(normalize_text)
-        fallback_values = df[trigger_source].fillna("").astype(str).map(normalize_text)
-        df[TRIGGER_COLUMN] = report_values.where(report_values != "", fallback_values)
-
-    # Keep a helper column for traceability in preview/debug if the reference used Upload condition.
-    if trigger_source != TRIGGER_COLUMN:
-        df["Reference trigger source"] = trigger_source
+    report_values = (
+        df[report_source].fillna("").map(normalize_text)
+        if report_source is not None else pd.Series("", index=df.index)
+    )
+    upload_values = (
+        df[upload_source].fillna("").map(normalize_text)
+        if upload_source is not None else pd.Series("", index=df.index)
+    )
+    use_report = report_values != ""
+    df[TRIGGER_COLUMN] = report_values.where(use_report, upload_values)
+    if upload_source is not None:
+        source = use_report.map(
+            {True: "Report event", False: "Upload condition"}
+        ).where(df[TRIGGER_COLUMN] != "", "")
+        if "Reference trigger source" in df.columns:
+            existing = df["Reference trigger source"].fillna("").map(normalize_text)
+            source = source.where(existing == "", existing)
+        df["Reference trigger source"] = source
 
     return df
 
@@ -212,12 +227,65 @@ def candidate_keys_from_reference(
     return candidates
 
 
-def build_data_key_index(data_dict: dict[str, Any]) -> dict[str, str]:
-    """canonical -> original"""
-    index: dict[str, str] = {}
-    for key in data_dict.keys():
-        index[canonical_key(key)] = key
+def build_data_key_index(data_dict: dict[str, Any]) -> dict[str, list[str]]:
+    """Map a canonical key to every original key, preserving collisions."""
+    index: dict[str, list[str]] = defaultdict(list)
+    for key in data_dict:
+        index[canonical_key(key)].append(key)
     return index
+
+
+@dataclass
+class PreparedMessage:
+    raw: str
+    data: Optional[dict[str, Any]]
+    key_index: dict[str, list[str]]
+    error: str = ""
+
+
+def prepare_message(raw_message: Any) -> PreparedMessage:
+    if not isinstance(raw_message, str) or not raw_message.strip():
+        return PreparedMessage("" if raw_message is None else str(raw_message), None, {}, "empty_message")
+    try:
+        payload = json.loads(raw_message)
+    except (TypeError, ValueError):
+        return PreparedMessage(raw_message, None, {}, "invalid_json")
+    if not isinstance(payload, dict):
+        return PreparedMessage(raw_message, None, {}, "non_object_json")
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return PreparedMessage(raw_message, None, {}, "missing_data_dict")
+    return PreparedMessage(raw_message, data, build_data_key_index(data))
+
+
+def find_signal_in_prepared_message(
+    message: PreparedMessage,
+    signal_long_name: str,
+    signal_short_name: str = "",
+    signal_name: str = "",
+) -> tuple[bool, Any, str, str]:
+    if message.data is None:
+        return False, None, "", message.error
+
+    candidates = candidate_keys_from_reference(signal_long_name, signal_short_name, signal_name)
+    for candidate, strategy in candidates:
+        if candidate in message.data:
+            return True, message.data[candidate], candidate, strategy
+
+    ambiguous = False
+    for candidate, strategy in candidates:
+        matches = message.key_index.get(canonical_key(candidate), [])
+        if len(matches) == 1:
+            key = matches[0]
+            return True, message.data[key], key, f"{strategy}_canonical"
+        if len(matches) > 1:
+            case_matches = [key for key in matches if key.casefold() == candidate.casefold()]
+            if len(case_matches) == 1:
+                key = case_matches[0]
+                return True, message.data[key], key, f"{strategy}_casefold"
+            ambiguous = True
+
+    return False, None, "", "ambiguous_data_key" if ambiguous else "no_matching_data_key"
 
 
 def find_signal_in_message(
@@ -233,27 +301,9 @@ def find_signal_in_message(
         matched_key(str),
         strategy(str)
     """
-    if not isinstance(raw_message, str) or not raw_message.strip():
-        return False, None, "", "empty_message"
-
-    try:
-        payload = json.loads(raw_message)
-    except Exception:
-        return False, None, "", "invalid_json"
-
-    data = payload.get("data")
-    if not isinstance(data, dict):
-        return False, None, "", "missing_data_dict"
-
-    key_index = build_data_key_index(data)
-
-    for candidate, strategy in candidate_keys_from_reference(signal_long_name, signal_short_name, signal_name):
-        ckey = canonical_key(candidate)
-        if ckey in key_index:
-            real_key = key_index[ckey]
-            return True, data.get(real_key), real_key, strategy
-
-    return False, None, "", "no_matching_data_key"
+    return find_signal_in_prepared_message(
+        prepare_message(raw_message), signal_long_name, signal_short_name, signal_name
+    )
 
 
 def validate_reference_columns(df: pd.DataFrame) -> None:
@@ -278,19 +328,9 @@ def validate_reference_columns(df: pd.DataFrame) -> None:
 
 
 def validate_logs_columns(df: pd.DataFrame) -> None:
-    cols = {normalize_text(c) for c in df.columns}
-
-    # Standard logs
-    if "triggerOrContext" in cols and "message" in cols:
+    if _find_column_name(df, ["message"]) is not None:
         return
-
-    # DBB logs: we accept them if message exists, because triggerOrContext
-    # can be extracted from the JSON payload.
-    if "message" in cols:
-        return
-
-    missing = [c for c in LOGS_REQUIRED if normalize_text(c) not in cols]
-    raise ValueError(f"Logs file is missing required columns: {missing}")
+    raise ValueError("Logs file is missing required column: message")
 
 
 def _extract_trigger_from_message(raw_message: Any) -> str:
@@ -308,6 +348,9 @@ def _extract_trigger_from_message(raw_message: Any) -> str:
     try:
         payload = json.loads(raw_message)
     except Exception:
+        return ""
+
+    if not isinstance(payload, dict):
         return ""
 
     context = payload.get("context", {})
@@ -337,16 +380,29 @@ def enrich_dbb_logs_if_needed(df: pd.DataFrame) -> pd.DataFrame:
     """
     df = df.copy()
     df = df.rename(columns=lambda x: normalize_text(x))
+    message_source = _find_column_name(df, ["message"])
+    trigger_source = _find_column_name(df, ["triggerOrContext"])
+    if message_source is not None and message_source != "message":
+        df = df.rename(columns={message_source: "message"})
+    if trigger_source is not None and trigger_source != "triggerOrContext":
+        df = df.rename(columns={trigger_source: "triggerOrContext"})
 
     if "message" not in df.columns:
         return df
 
     if "triggerOrContext" in df.columns:
-        df["triggerOrContext"] = df["triggerOrContext"].astype(str).map(normalize_text)
-        return df
+        current = df["triggerOrContext"].fillna("").map(normalize_text)
+    else:
+        current = pd.Series("", index=df.index)
 
-    extracted_triggers = [_extract_trigger_from_message(raw_message) for raw_message in df["message"]]
-    df["triggerOrContext"] = extracted_triggers
+    missing = current == ""
+    if missing.any():
+        extracted = df.loc[missing, "message"].map(_extract_trigger_from_message)
+        current.loc[missing] = extracted
+    df["triggerOrContext"] = current
+    df["Log trigger source"] = ""
+    df.loc[~missing, "Log trigger source"] = "column"
+    df.loc[missing & (current != ""), "Log trigger source"] = "message"
     return df
 
 
@@ -697,6 +753,7 @@ def build_custom_applicability_sheet(
                 "Custom Source File": custom_row.get("Custom Source File", ""),
                 "Custom Raw Name": custom_row.get("Custom Raw Name", ""),
                 "Summary Trigger": summary_trigger,
+                "Reference Row": best.get("Reference Row", ""),
                 "Signal long name": best.get("Signal long name", ""),
                 "Signal short name": summary_signal_short,
                 "Signal name": best.get("Signal name", ""),
@@ -715,6 +772,28 @@ def build_custom_applicability_sheet(
     return pd.DataFrame(out_rows)
 
 
+def validate_output_path(config: CheckConfig) -> Path:
+    """Prevent a report from replacing any of its input files."""
+    if not normalize_text(config.output_path):
+        raise ValueError("Choose an Excel output path before running the check.")
+    output_path = Path(config.output_path).expanduser().resolve()
+    if output_path.suffix.lower() != ".xlsx":
+        raise ValueError("The output path must end in .xlsx.")
+    for label, raw_path in (
+        ("reference", config.reference_path),
+        ("logs", config.logs_path),
+        ("custom applicability", config.custom_path),
+    ):
+        if not raw_path:
+            continue
+        input_path = Path(raw_path).expanduser().resolve()
+        if os.path.normcase(str(output_path)) == os.path.normcase(str(input_path)):
+            raise ValueError(f"The output path points to the {label} input file. Choose a different path.")
+        if output_path.exists() and input_path.exists() and os.path.samefile(output_path, input_path):
+            raise ValueError(f"The output path points to the {label} input file. Choose a different path.")
+    return output_path
+
+
 def run_signal_check(
     reference_df: pd.DataFrame,
     logs_df: pd.DataFrame,
@@ -722,22 +801,39 @@ def run_signal_check(
     progress_callback: Optional[Callable[[str], None]] = None,
     log_callback: Optional[Callable[[str], None]] = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    output_path = validate_output_path(config)
+    validate_reference_columns(reference_df)
+    validate_logs_columns(logs_df)
     reference_df = normalize_reference_dataframe(reference_df.copy())
-    logs_df = logs_df.copy()
-
+    logs_df = enrich_dbb_logs_if_needed(logs_df.copy())
+    original_reference_count = len(reference_df)
+    reference_df["Reference Row"] = range(2, original_reference_count + 2)
     reference_df = reference_df.fillna("")
     logs_df = logs_df.fillna("")
-
-    if TRIGGER_COLUMN not in reference_df.columns:
-        raise ValueError("Reference file must contain either 'Report event' or 'Upload condition'.")
-
+    missing_reference_trigger = int((reference_df[TRIGGER_COLUMN].map(normalize_text) == "").sum())
+    missing_reference_name = int((reference_df[SIGNAL_LONG_COLUMN].map(normalize_text) == "").sum())
     reference_df = reference_df[
         (reference_df[TRIGGER_COLUMN].astype(str).str.strip() != "")
         & (reference_df[SIGNAL_LONG_COLUMN].astype(str).str.strip() != "")
     ].copy()
-
     logs_df["triggerOrContext"] = logs_df["triggerOrContext"].astype(str).map(normalize_text)
     logs_df["message"] = logs_df["message"].astype(str)
+
+    if reference_df.empty:
+        raise ValueError("No eligible reference rows: each row needs a trigger and Signal long name.")
+
+    logs_by_trigger: dict[str, list[PreparedMessage]] = defaultdict(list)
+    parse_errors: dict[str, int] = defaultdict(int)
+    for _, log_row in logs_df.iterrows():
+        prepared = prepare_message(log_row["message"])
+        if prepared.error:
+            parse_errors[prepared.error] += 1
+        trigger = log_row["triggerOrContext"]
+        if trigger:
+            logs_by_trigger[trigger].append(prepared)
+
+    if not logs_by_trigger:
+        raise ValueError("No usable log triggers were found. Check triggerOrContext or DBB JSON messages.")
 
     summary_rows: list[dict[str, Any]] = []
     debug_rows: list[dict[str, Any]] = []
@@ -750,6 +846,10 @@ def run_signal_check(
         log_callback(f"Log rows loaded: {len(logs_df)}")
         extracted = int((logs_df["triggerOrContext"].astype(str).str.strip() != "").sum())
         log_callback(f"Rows with usable triggerOrContext: {extracted}")
+        log_callback(f"Reference rows skipped (missing trigger): {missing_reference_trigger}")
+        log_callback(f"Reference rows skipped (missing long name): {missing_reference_name}")
+        for reason, count in sorted(parse_errors.items()):
+            log_callback(f"Log messages with {reason}: {count}")
 
     for idx, (_, ref_row) in enumerate(reference_df.iterrows(), start=1):
         trigger = normalize_text(ref_row[TRIGGER_COLUMN])
@@ -760,7 +860,7 @@ def run_signal_check(
         if progress_callback:
             progress_callback(f"Processing {idx}/{total}: {signal_long}")
 
-        trigger_logs = logs_df[logs_df["triggerOrContext"] == trigger].copy()
+        trigger_logs = logs_by_trigger.get(trigger, [])
         trigger_occurrences = len(trigger_logs)
 
         signal_occurrences = 0
@@ -769,12 +869,9 @@ def run_signal_check(
         matched_keys: set[str] = set()
         strategies: set[str] = set()
 
-        for occ_idx, (_, log_row) in enumerate(trigger_logs.iterrows(), start=1):
-            matched, value, matched_key, strategy = find_signal_in_message(
-                raw_message=log_row["message"],
-                signal_long_name=signal_long,
-                signal_short_name=signal_short,
-                signal_name=signal_name,
+        for occ_idx, prepared in enumerate(trigger_logs, start=1):
+            matched, value, matched_key, strategy = find_signal_in_prepared_message(
+                prepared, signal_long, signal_short, signal_name
             )
 
             is_null = False
@@ -792,6 +889,7 @@ def run_signal_check(
             if config.export_debug:
                 debug_rows.append(
                     {
+                        "Reference Row": int(ref_row["Reference Row"]),
                         "Trigger": trigger,
                         "Signal long name": signal_long,
                         "Signal short name": signal_short,
@@ -803,7 +901,7 @@ def run_signal_check(
                         "Match Strategy": strategy,
                         "Extracted Value": clean_for_excel(value),
                         "Is Null / Empty": "YES" if is_null else "NO",
-                        "Raw Message": log_row["message"],
+                        "Raw Message": prepared.raw,
                     }
                 )
 
@@ -818,6 +916,7 @@ def run_signal_check(
 
         summary_rows.append(
             {
+                "Reference Row": int(ref_row["Reference Row"]),
                 "Trigger": trigger,
                 "Signal long name": signal_long,
                 "Signal short name": signal_short,
@@ -846,7 +945,20 @@ def run_signal_check(
         if log_callback:
             log_callback(f"Custom applicability rows: {len(custom_applicability_df)}")
 
-    write_output(Path(config.output_path), summary_df, debug_df, config.export_debug, custom_applicability_df)
+    diagnostics_df = pd.DataFrame([
+        {"Metric": "Reference rows", "Count": original_reference_count},
+        {"Metric": "Eligible reference rows", "Count": len(reference_df)},
+        {"Metric": "Missing reference trigger", "Count": missing_reference_trigger},
+        {"Metric": "Missing reference long name", "Count": missing_reference_name},
+        {"Metric": "Log rows", "Count": len(logs_df)},
+        {"Metric": "Log rows with trigger", "Count": sum(map(len, logs_by_trigger.values()))},
+        {"Metric": "Log rows without trigger", "Count": len(logs_df) - sum(map(len, logs_by_trigger.values()))},
+        {"Metric": "Invalid JSON messages", "Count": parse_errors.get("invalid_json", 0)},
+        {"Metric": "Non-object JSON messages", "Count": parse_errors.get("non_object_json", 0)},
+        {"Metric": "Messages without data object", "Count": parse_errors.get("missing_data_dict", 0)},
+        {"Metric": "Reference triggers absent from logs", "Count": int((summary_df["Status"] == "TRIGGER NOT FOUND").sum())},
+    ])
+    write_output(output_path, summary_df, debug_df, config.export_debug, custom_applicability_df, diagnostics_df)
 
     if log_callback:
         log_callback("Analysis completed.")
@@ -864,108 +976,162 @@ def write_output(
     debug_df: pd.DataFrame,
     export_debug: bool,
     custom_applicability_df: Optional[pd.DataFrame] = None,
+    diagnostics_df: Optional[pd.DataFrame] = None,
 ) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    long_values: list[dict[str, Any]] = []
+    for _ in range(10):
+        temporary_path = output_path.parent / f".neon-observatory-{secrets.token_hex(8)}.xlsx"
+        try:
+            descriptor = os.open(temporary_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+        except FileExistsError:
+            continue
+        os.close(descriptor)
+        break
+    else:
+        raise FileExistsError("Could not reserve a temporary report path.")
+    try:
+        with pd.ExcelWriter(temporary_path, engine="openpyxl") as writer:
+            _prepare_excel_dataframe(summary_df, "Summary", long_values).to_excel(
+                writer, index=False, sheet_name="Summary"
+            )
 
-    with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
-        summary_df.to_excel(writer, index=False, sheet_name="Summary")
+            if export_debug:
+                _prepare_excel_dataframe(debug_df, "Debug", long_values).to_excel(
+                    writer, index=False, sheet_name="Debug"
+                )
 
-        if export_debug:
-            debug_df.to_excel(writer, index=False, sheet_name="Debug")
+            if custom_applicability_df is not None and not custom_applicability_df.empty:
+                _prepare_excel_dataframe(custom_applicability_df, "Custom Applicability", long_values).to_excel(
+                    writer, index=False, sheet_name="Custom Applicability"
+                )
 
-        if custom_applicability_df is not None and not custom_applicability_df.empty:
-            custom_applicability_df.to_excel(writer, index=False, sheet_name="Custom Applicability")
+            if diagnostics_df is not None:
+                diagnostics_df.to_excel(writer, index=False, sheet_name="Diagnostics")
 
-        readme = pd.DataFrame(
-            [
-                {
-                    "Field": "Logic",
-                    "Value": "Rows are matched by reference trigger column = logs triggerOrContext. The reference trigger can be Report event or Upload condition.",
-                },
-                {
-                    "Field": "Reference trigger aliases",
-                    "Value": "Accepted reference columns: Report event, Upload condition. Internally both are normalized to Report event.",
-                },
-                {
-                    "Field": "Signal match",
-                    "Value": "Signal is searched only inside JSON data keys, using deterministic aliases from Signal long name / Signal name / Signal short name.",
-                },
-                {"Field": "Occurrence", "Value": "Signal Occurrences = number of trigger messages where the signal key was found."},
-                {"Field": "Values", "Value": "Values Seen contains all extracted values in occurrence order."},
-                {"Field": "Null rule", "Value": "0 is valid. None, empty string, EMPTY, NaN, [null], [] are treated as null/empty."},
-                {"Field": "Status", "Value": "FOUND / SIGNAL NOT FOUND / TRIGGER NOT FOUND."},
-                {
-                    "Field": "DBB support",
-                    "Value": "If triggerOrContext column is missing, it is extracted automatically from JSON message payload (context.triggerOrContext, data.trigger, data.standardTrigger).",
-                },
-                {
-                    "Field": "Custom applicability",
-                    "Value": "Custom XML/CSV is treated as the applicability reference for the exact car. Every Custom row is exported. The first field in Custom Name is Signal Short Name. Matching to Summary/CCS uses Signal short name. Custom trigger is displayed and used only to prefer the same Summary trigger when available; it never rejects applicability.",
-                },
-            ]
-        )
-        readme.to_excel(writer, index=False, sheet_name="Read Me")
+            readme = pd.DataFrame(
+                [
+                    {
+                        "Field": "Logic",
+                        "Value": "Rows are matched by reference trigger column = logs triggerOrContext. The reference trigger can be Report event or Upload condition.",
+                    },
+                    {
+                        "Field": "Reference trigger aliases",
+                        "Value": "Accepted reference columns: Report event, Upload condition. Internally both are normalized to Report event.",
+                    },
+                    {
+                        "Field": "Signal match",
+                        "Value": "Signal is searched only inside JSON data keys, using deterministic aliases from Signal long name / Signal name / Signal short name.",
+                    },
+                    {"Field": "Occurrence", "Value": "Signal Occurrences = number of trigger messages where the signal key was found."},
+                    {"Field": "Values", "Value": "Values Seen contains all extracted values in occurrence order."},
+                    {"Field": "Null rule", "Value": "0 is valid. None, empty string, EMPTY, NaN, [null], [] are treated as null/empty."},
+                    {"Field": "Status", "Value": "FOUND / SIGNAL NOT FOUND / TRIGGER NOT FOUND."},
+                    {
+                        "Field": "DBB support",
+                        "Value": "Blank or missing triggerOrContext values are extracted from JSON messages when available (context.triggerOrContext, data.trigger, data.standardTrigger).",
+                    },
+                    {
+                        "Field": "Custom applicability",
+                        "Value": "Custom XML/CSV is the applicability reference for the exact car. Every Custom row is exported. Matching to Summary/CCS uses Signal short name. Custom trigger only prefers the same Summary trigger when available; it never rejects applicability.",
+                    },
+                    {"Field": "Reference Row", "Value": "Original source table row number, including its header. It links each Summary row to its Debug evidence."},
+                    {"Field": "Diagnostics", "Value": "Counts of usable, skipped, and malformed input rows. Review this sheet when results look incomplete."},
+                    {"Field": "Long Values", "Value": "Excel cells have a 32,767-character limit. Longer text is stored in numbered parts on the Long Values sheet."},
+                ]
+            )
+            readme.to_excel(writer, index=False, sheet_name="Read Me")
+            if long_values:
+                pd.DataFrame(long_values).to_excel(writer, index=False, sheet_name="Long Values")
 
-    auto_format_excel(output_path)
+        auto_format_excel(temporary_path)
+        if os.name == "posix" and output_path.exists():
+            os.chmod(temporary_path, stat.S_IMODE(output_path.stat().st_mode))
+        os.replace(temporary_path, output_path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
+def _prepare_excel_dataframe(
+    frame: pd.DataFrame, sheet_name: str, long_values: list[dict[str, Any]]
+) -> pd.DataFrame:
+    prepared = frame.copy()
+    max_part = 30_000
+    for column_index in range(len(prepared.columns)):
+        for row_index in range(len(prepared)):
+            value = prepared.iat[row_index, column_index]
+            if isinstance(value, str) and len(value) > 32_767:
+                parts = [value[start:start + max_part] for start in range(0, len(value), max_part)]
+                for part_index, part in enumerate(parts, start=1):
+                    long_values.append({
+                        "Source sheet": sheet_name,
+                        "Source row": row_index + 2,
+                        "Source column": str(prepared.columns[column_index]),
+                        "Part": part_index,
+                        "Text": part,
+                    })
+                prepared.iat[row_index, column_index] = (
+                    f"Full text in Long Values: {sheet_name} row {row_index + 2}, "
+                    f"{prepared.columns[column_index]} ({len(parts)} parts)"
+                )
+    return prepared
 
 
 def auto_format_excel(output_path: Path) -> None:
-    try:
-        from openpyxl import load_workbook
-        from openpyxl.styles import Font, PatternFill
+    from openpyxl import load_workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
 
-        wb = load_workbook(output_path)
+    wb = load_workbook(output_path)
+    header_fill = PatternFill(fill_type="solid", fgColor="D9EAF7")
+    found_fill = PatternFill(fill_type="solid", fgColor="E8F5E9")
+    missing_fill = PatternFill(fill_type="solid", fgColor="FDE9E7")
+    warn_fill = PatternFill(fill_type="solid", fgColor="FFF4CC")
 
-        header_fill = PatternFill(fill_type="solid", fgColor="D9EAF7")
-        found_fill = PatternFill(fill_type="solid", fgColor="E8F5E9")
-        missing_fill = PatternFill(fill_type="solid", fgColor="FDE9E7")
-        warn_fill = PatternFill(fill_type="solid", fgColor="FFF4CC")
+    for ws in wb.worksheets:
+        widths = [0] * ws.max_column
+        for row in ws.iter_rows():
+            for cell in row:
+                # Input text beginning with '=' must remain text in the workbook.
+                if isinstance(cell.value, str) and cell.value.startswith("=") and cell.data_type == "f":
+                    cell.data_type = "s"
+                if cell.row <= 200:
+                    widths[cell.column - 1] = max(widths[cell.column - 1], len(str(cell.value or "")))
+                if cell.row == 1:
+                    cell.font = Font(bold=True)
+                    cell.fill = header_fill
 
-        for ws in wb.worksheets:
-            for cell in ws[1]:
-                cell.font = Font(bold=True)
-                cell.fill = header_fill
+        for column_index, width in enumerate(widths, start=1):
+            ws.column_dimensions[get_column_letter(column_index)].width = min(width + 2, 60)
+        ws.freeze_panes = "A2"
+        if ws.max_row > 1:
+            ws.auto_filter.ref = ws.dimensions
 
-            for column_cells in ws.columns:
-                max_len = 0
-                letter = column_cells[0].column_letter
+        if ws.title == "Summary":
+            headers = {cell.value: idx + 1 for idx, cell in enumerate(ws[1])}
+            status_col = headers.get("Status")
+            if status_col:
+                for row in range(2, ws.max_row + 1):
+                    cell = ws.cell(row=row, column=status_col)
+                    if cell.value == "FOUND":
+                        cell.fill = found_fill
+                    elif cell.value == "SIGNAL NOT FOUND":
+                        cell.fill = warn_fill
+                    elif cell.value == "TRIGGER NOT FOUND":
+                        cell.fill = missing_fill
 
-                for cell in column_cells:
-                    value = "" if cell.value is None else str(cell.value)
-                    if len(value) > max_len:
-                        max_len = len(value)
+        if ws.title == "Custom Applicability":
+            headers = {cell.value: idx + 1 for idx, cell in enumerate(ws[1])}
+            status_col = headers.get("Status") or headers.get("Custom Applicability Status")
+            if status_col:
+                for row in range(2, ws.max_row + 1):
+                    cell = ws.cell(row=row, column=status_col)
+                    text_value = "" if cell.value is None else str(cell.value)
+                    if "PRESENT IN SUMMARY" in text_value:
+                        cell.fill = found_fill
+                    elif "SIGNAL NOT PRESENT" in text_value or "TRIGGER NOT PRESENT" in text_value:
+                        cell.fill = warn_fill
+                    else:
+                        cell.fill = missing_fill
 
-                ws.column_dimensions[letter].width = min(max_len + 2, 60)
-
-            if ws.title == "Summary":
-                headers = {cell.value: idx + 1 for idx, cell in enumerate(ws[1])}
-                status_col = headers.get("Status")
-
-                if status_col:
-                    for row in range(2, ws.max_row + 1):
-                        cell = ws.cell(row=row, column=status_col)
-                        if cell.value == "FOUND":
-                            cell.fill = found_fill
-                        elif cell.value == "SIGNAL NOT FOUND":
-                            cell.fill = warn_fill
-                        elif cell.value == "TRIGGER NOT FOUND":
-                            cell.fill = missing_fill
-
-            if ws.title == "Custom Applicability":
-                headers = {cell.value: idx + 1 for idx, cell in enumerate(ws[1])}
-                status_col = headers.get("Status") or headers.get("Custom Applicability Status")
-
-                if status_col:
-                    for row in range(2, ws.max_row + 1):
-                        cell = ws.cell(row=row, column=status_col)
-                        text_value = "" if cell.value is None else str(cell.value)
-                        if "PRESENT IN SUMMARY" in text_value:
-                            cell.fill = found_fill
-                        elif "SIGNAL NOT PRESENT" in text_value or "TRIGGER NOT PRESENT" in text_value:
-                            cell.fill = warn_fill
-                        else:
-                            cell.fill = missing_fill
-
-        wb.save(output_path)
-    except Exception:
-        pass
+    wb.save(output_path)

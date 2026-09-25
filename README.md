@@ -1,6 +1,6 @@
 # Neon Observatory
 
-A local desktop tool for checking vehicle log signals against a CCS reference. It recognizes standard logs and DBB logs, can include a vehicle-specific applicability file, and exports an Excel workbook with Summary, optional Debug and Custom Applicability, and Read Me sheets.
+A local desktop tool for checking vehicle log signals against a CCS reference. It recognizes standard logs and DBB logs, can include a vehicle-specific applicability file, and exports an Excel workbook with Summary, Diagnostics, optional Debug and Custom Applicability, and Read Me sheets. A Long Values sheet is added when a value exceeds Excel's cell limit.
 
 ## Desktop apps
 
@@ -34,6 +34,15 @@ GitHub Actions runs both builds on pushes to `main` and can be started manually 
 - **Vehicle applicability (optional):** XML or table. Its short name is matched with the CCS summary; its trigger helps select the closest summary row but never rejects applicability.
 - **Excel report:** an XLSX output path. The default is beside the reference file.
 
-The engine classifies each eligible reference row as `FOUND`, `SIGNAL NOT FOUND`, or `TRIGGER NOT FOUND`. `FOUND` means a matching signal key appeared under the matching trigger. A value of `0` is valid; empty or null values are counted separately.
+The engine classifies each eligible reference row as `FOUND`, `SIGNAL NOT FOUND`, or `TRIGGER NOT FOUND`. `FOUND` means a matching signal key appeared under the matching trigger. A value of `0` is valid; empty or null values are counted separately. `Reference Row` identifies the original CCS row across Summary, Debug, and Custom Applicability. Diagnostics records how many rows were eligible, skipped, or had unusable triggers or messages.
+
+Header variations in case, spaces, or punctuation are accepted. When `Report event` is empty for a row, the engine uses `Upload condition`. DBB trigger extraction also fills empty `triggerOrContext` cells in mixed logs. Input text such as leading-zero identifiers and literal `NA` is preserved. The report is written to a temporary file and replaced only after it is complete. Choosing an output path that is also an input path is rejected.
+
+To run the core regression tests and export smoke test from source:
+
+```sh
+.venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python -m tools.ci_smoke
+```
 
 The original interface remains available with `python signal_checker.py`. Both interfaces use the same [`signal_checker_core.py`](signal_checker_core.py) matching engine.

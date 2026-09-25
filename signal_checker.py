@@ -17,6 +17,7 @@ from signal_checker_core import (
     DEFAULT_OUTPUT_NAME,
     CheckConfig,
     create_preview_text,
+    load_custom_file,
     load_logs_file,
     load_reference_file,
     run_signal_check,
@@ -76,13 +77,15 @@ class SignalCheckerModernUI(ctk.CTk):
         self.current_page = "signal_analysis"
         self.last_summary_df: Optional[pd.DataFrame] = None
         self.last_debug_df: Optional[pd.DataFrame] = None
+        self.busy = False
 
         self.session_logs: list[str] = []
-        self.ui_queue: queue.Queue[tuple[str, str]] = queue.Queue()
+        self.ui_queue: queue.Queue[tuple[str, object]] = queue.Queue()
 
         self.nav_buttons: dict[str, ctk.CTkButton] = {}
         self.pages: dict[str, ctk.CTkFrame] = {}
         self.dashboard_stat_labels: dict[str, ctk.CTkLabel] = {}
+        self.file_select_buttons: list[ctk.CTkButton] = []
 
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(1, weight=1)
@@ -771,7 +774,7 @@ class SignalCheckerModernUI(ctk.CTk):
             command=self.preview_loaded,
         ).grid(row=2, column=0, sticky="ew", padx=(18, 6), pady=(0, 18))
 
-        ctk.CTkButton(
+        self.reset_button = ctk.CTkButton(
             action_card,
             text="RESET",
             height=40,
@@ -781,7 +784,8 @@ class SignalCheckerModernUI(ctk.CTk):
             border_width=1,
             border_color=OUTLINE,
             command=self.reset,
-        ).grid(row=2, column=1, sticky="ew", padx=(6, 18), pady=(0, 18))
+        )
+        self.reset_button.grid(row=2, column=1, sticky="ew", padx=(6, 18), pady=(0, 18))
 
     def _create_metric_card(
         self,
@@ -913,6 +917,7 @@ class SignalCheckerModernUI(ctk.CTk):
         entry = ctk.CTkEntry(
             frame,
             textvariable=variable,
+            state="readonly",
             height=40,
             corner_radius=10,
             fg_color=SURFACE_LOW,
@@ -921,7 +926,7 @@ class SignalCheckerModernUI(ctk.CTk):
         )
         entry.grid(row=0, column=0, sticky="ew", padx=(0, 8))
 
-        ctk.CTkButton(
+        button = ctk.CTkButton(
             frame,
             text=button_text,
             width=120,
@@ -931,7 +936,9 @@ class SignalCheckerModernUI(ctk.CTk):
             hover_color=OUTLINE,
             text_color=TEXT,
             command=command,
-        ).grid(row=0, column=1, sticky="e")
+        )
+        button.grid(row=0, column=1, sticky="e")
+        self.file_select_buttons.append(button)
 
     def _build_status_bar(self, parent: ctk.CTkFrame) -> None:
         status_card = ctk.CTkFrame(parent, fg_color=SURFACE, corner_radius=16)
@@ -1115,28 +1122,32 @@ class SignalCheckerModernUI(ctk.CTk):
                 action, payload = self.ui_queue.get_nowait()
 
                 if action == "status":
-                    self._set_status(payload)
+                    self._set_status(str(payload))
                 elif action == "log":
-                    self._log(payload)
+                    self._log(str(payload))
                 elif action == "preview":
-                    self._terminal_set(self.terminal_text, payload)
+                    self._terminal_set(self.terminal_text, str(payload))
                 elif action == "done":
-                    self._set_status(payload)
-                    self._log(payload)
+                    summary, debug, finished_at, health, output, message = payload
+                    self.last_summary_df = summary
+                    self.last_debug_df = debug
+                    self.last_analysis_var.set(finished_at)
+                    self.signal_health_var.set(health)
+                    self.last_output_var.set(output)
+                    self.busy = False
+                    self._set_file_controls_enabled(True)
+                    self._set_status(message)
+                    self._log(message)
                     self.run_button.configure(state="normal")
                     self.refresh_all_views()
-                    messagebox.showinfo("Finished", payload)
+                    messagebox.showinfo("Finished", message)
                 elif action == "error":
-                    self._set_status(payload)
-                    self._log(payload)
+                    self.busy = False
+                    self._set_file_controls_enabled(True)
+                    self._set_status(str(payload))
+                    self._log(str(payload))
                     self.run_button.configure(state="normal")
-                    messagebox.showerror("Run failed", payload)
-                elif action == "metrics":
-                    parts = payload.split("|")
-                    if len(parts) == 2:
-                        self.last_analysis_var.set(parts[0])
-                        self.signal_health_var.set(parts[1])
-                        self.refresh_all_views()
+                    messagebox.showerror("Run failed", str(payload))
 
         except queue.Empty:
             pass
@@ -1305,7 +1316,23 @@ class SignalCheckerModernUI(ctk.CTk):
     # ------------------------------------------------------------------
     # File actions
     # ------------------------------------------------------------------
+    def _set_file_controls_enabled(self, enabled: bool) -> None:
+        state = "normal" if enabled else "disabled"
+        for button in self.file_select_buttons:
+            button.configure(state=state)
+        self.reset_button.configure(state=state)
+
+    def _invalidate_results(self) -> None:
+        self.last_summary_df = None
+        self.last_debug_df = None
+        self.last_analysis_var.set("N/A")
+        self.signal_health_var.set("0.0%")
+        self.last_output_var.set("Not generated yet")
+        self.last_run_summary_var.set("No analysis executed yet")
+
     def load_reference(self) -> None:
+        if self.busy:
+            return
         path = filedialog.askopenfilename(
             title="Choose reference file",
             filetypes=[("Supported", "*.csv *.xlsx *.xls *.xlsm *.tsv"), ("All files", "*.*")],
@@ -1316,11 +1343,16 @@ class SignalCheckerModernUI(ctk.CTk):
         try:
             df = load_reference_file(path)
         except Exception as exc:
+            self.reference_df = None
+            self.reference_path_var.set("")
+            self._invalidate_results()
+            self.refresh_all_views()
             messagebox.showerror("Reference load failed", str(exc))
             return
 
         self.reference_df = df
         self.reference_path_var.set(path)
+        self._invalidate_results()
 
         if not self.output_path_var.get():
             self.output_path_var.set(str(Path(path).with_name(DEFAULT_OUTPUT_NAME)))
@@ -1330,6 +1362,8 @@ class SignalCheckerModernUI(ctk.CTk):
         self.refresh_all_views()
 
     def load_logs(self) -> None:
+        if self.busy:
+            return
         path = filedialog.askopenfilename(
             title="Choose logs file",
             filetypes=[("Supported", "*.csv *.xlsx *.xls *.xlsm *.tsv"), ("All files", "*.*")],
@@ -1340,11 +1374,16 @@ class SignalCheckerModernUI(ctk.CTk):
         try:
             df = load_logs_file(path)
         except Exception as exc:
+            self.logs_df = None
+            self.logs_path_var.set("")
+            self._invalidate_results()
+            self.refresh_all_views()
             messagebox.showerror("Logs load failed", str(exc))
             return
 
         self.logs_df = df
         self.logs_path_var.set(path)
+        self._invalidate_results()
 
         if not self.output_path_var.get():
             self.output_path_var.set(str(Path(path).with_name(DEFAULT_OUTPUT_NAME)))
@@ -1354,23 +1393,38 @@ class SignalCheckerModernUI(ctk.CTk):
         self.refresh_all_views()
 
     def choose_custom(self) -> None:
+        if self.busy:
+            return
         path = filedialog.askopenfilename(
             title="Choose Custom applicability file",
             filetypes=[("Supported", "*.xml *.csv *.xlsx *.xls *.xlsm *.tsv"), ("All files", "*.*")],
         )
         if path:
+            try:
+                load_custom_file(path)
+            except Exception as exc:
+                self.custom_path_var.set("")
+                self._invalidate_results()
+                self.refresh_all_views()
+                messagebox.showerror("Custom applicability load failed", str(exc))
+                return
             self.custom_path_var.set(path)
+            self._invalidate_results()
             self._set_status(f"Loaded custom applicability reference: {Path(path).name}")
             self._log(f"Custom applicability file selected: {path}")
             self.refresh_all_views()
 
     def choose_output(self) -> None:
+        if self.busy:
+            return
         path = filedialog.asksaveasfilename(
             title="Choose output file",
             defaultextension=".xlsx",
             filetypes=[("Excel", "*.xlsx")],
         )
         if path:
+            if path != self.output_path_var.get():
+                self._invalidate_results()
             self.output_path_var.set(path)
             self._log(f"Output path set: {path}")
             self.refresh_all_views()
@@ -1382,6 +1436,9 @@ class SignalCheckerModernUI(ctk.CTk):
         self._log("Preview refreshed with currently loaded datasets.")
 
     def reset(self) -> None:
+        if self.busy:
+            self._set_status("Wait for the current analysis to finish before resetting.")
+            return
         self.reference_df = None
         self.logs_df = None
         self.last_summary_df = None
@@ -1428,24 +1485,32 @@ class SignalCheckerModernUI(ctk.CTk):
         )
 
     def run_in_thread(self) -> None:
+        if self.busy:
+            return
         config = self.get_config()
         if config is None:
             return
 
+        reference_df = self.reference_df.copy()
+        logs_df = self.logs_df.copy()
+        self._invalidate_results()
+        self.refresh_all_views()
+        self.busy = True
+        self._set_file_controls_enabled(False)
         self.run_button.configure(state="disabled")
         self._set_status("Starting analysis...")
         self._log("RUN_CHECK sequence started.")
 
-        thread = threading.Thread(target=self.run_check_safe, args=(config,), daemon=True)
+        thread = threading.Thread(target=self.run_check_safe, args=(config, reference_df, logs_df), daemon=True)
         thread.start()
 
-    def run_check_safe(self, config: CheckConfig) -> None:
+    def run_check_safe(self, config: CheckConfig, reference_df: pd.DataFrame, logs_df: pd.DataFrame) -> None:
         try:
-            self.run_check(config)
+            self.run_check(config, reference_df, logs_df)
         except Exception as exc:
             self.ui_queue.put(("error", f"Error: {exc}"))
 
-    def run_check(self, config: CheckConfig) -> None:
+    def run_check(self, config: CheckConfig, reference_df: pd.DataFrame, logs_df: pd.DataFrame) -> None:
         def progress_callback(text: str) -> None:
             self.ui_queue.put(("status", text))
 
@@ -1453,15 +1518,12 @@ class SignalCheckerModernUI(ctk.CTk):
             self.ui_queue.put(("log", text))
 
         summary_df, debug_df = run_signal_check(
-            reference_df=self.reference_df,
-            logs_df=self.logs_df,
+            reference_df=reference_df,
+            logs_df=logs_df,
             config=config,
             progress_callback=progress_callback,
             log_callback=log_callback,
         )
-
-        self.last_summary_df = summary_df
-        self.last_debug_df = debug_df
 
         now_text = datetime.now().strftime("%H:%M:%S")
         total = len(summary_df)
@@ -1470,16 +1532,12 @@ class SignalCheckerModernUI(ctk.CTk):
             found = int((summary_df["Status"] == "FOUND").sum())
 
         health = f"{(found / total * 100):.1f}%" if total else "0.0%"
-        self.last_output_var.set(config.output_path)
-
-        self.ui_queue.put(("metrics", f"{now_text}|{health}"))
-
         msg = (
             f"Done. Summary rows: {len(summary_df)}. "
             f"Debug rows: {len(debug_df) if config.export_debug else 0}. "
             f"Saved to: {config.output_path}"
         )
-        self.ui_queue.put(("done", msg))
+        self.ui_queue.put(("done", (summary_df, debug_df, now_text, health, config.output_path, msg)))
 
 
 def main() -> None:
