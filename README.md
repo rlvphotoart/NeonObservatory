@@ -1,26 +1,39 @@
-# Log Analysis Tool
+# Neon Observatory
 
-A Python-based GUI application for analyzing log files against reference files.
+A local desktop tool for checking vehicle log signals against a CCS reference. It recognizes standard logs and DBB logs, can include a vehicle-specific applicability file, and exports an Excel workbook with Summary, optional Debug and Custom Applicability, and Read Me sheets.
 
-## Features
-- Import reference and log files
-- Detect matching signals
-- Check occurrences and values
-- Display results in a simple GUI
-- Built for faster validation workflows
+## Desktop apps
 
-## Technologies Used
-- Python
-- pandas
-- tkinter
+The redesigned macOS and Windows interface is in [`neon_observatory_macos.py`](neon_observatory_macos.py). It provides file validation, run progress, searchable findings, per-signal evidence, and a separate applicability view. The [UI makeover proposal](design/UI_MAKEOVER_PROPOSAL.md) covers the design rationale and remaining refinements.
 
-## How to Run
-1. Install Python 3.x
-2. Install dependencies:
-   pip install -r requirements.txt
-3. Run:
-   python signal_checker_gui.py
+To run from source:
 
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python neon_observatory_macos.py
+```
 
-## Update
-Added support for DBB Logs
+To build a Mac app on Apple Silicon:
+
+```sh
+.venv/bin/python -m pip install pyinstaller pillow
+./build_macos.sh
+```
+
+The build creates `dist/NeonObservatory-macOS-arm64.zip` containing `NeonObservatory.app`. It is ad hoc signed for local use and is not Apple notarized. Distribution to other Macs would require a Developer ID signature and notarization.
+
+To build a Windows executable on Windows, install the same dependencies plus `pyinstaller` and `pillow`, then run `./build_windows.ps1` in PowerShell. The result is `dist/NeonObservatory.exe`. The executable is not Authenticode signed.
+
+GitHub Actions runs both builds on pushes to `main` and can be started manually from **Actions → Build desktop apps → Run workflow**. Download `NeonObservatory-macOS-arm64` or `NeonObservatory-Windows-x64` from a successful run's artifacts. The macOS artifact contains a ZIP with the `.app`; the Windows artifact contains the `.exe`. GitHub Actions artifacts are build outputs, not Apple notarized or Windows signed releases.
+
+## Analysis inputs
+
+- **CCS reference:** CSV, TSV, XLS, XLSX, or XLSM with `Signal long name`, `Signal short name`, and `Report event` or `Upload condition`.
+- **Vehicle logs:** CSV, TSV, XLS, XLSX, or XLSM with `message`. A `triggerOrContext` column is used when present; for DBB logs it is extracted from the JSON message.
+- **Vehicle applicability (optional):** XML or table. Its short name is matched with the CCS summary; its trigger helps select the closest summary row but never rejects applicability.
+- **Excel report:** an XLSX output path. The default is beside the reference file.
+
+The engine classifies each eligible reference row as `FOUND`, `SIGNAL NOT FOUND`, or `TRIGGER NOT FOUND`. `FOUND` means a matching signal key appeared under the matching trigger. A value of `0` is valid; empty or null values are counted separately.
+
+The original interface remains available with `python signal_checker.py`. Both interfaces use the same [`signal_checker_core.py`](signal_checker_core.py) matching engine.
