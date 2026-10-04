@@ -2,6 +2,22 @@
 
 A local desktop tool for checking vehicle log signals against a CCS reference. It recognizes standard logs and DBB logs, can include a vehicle-specific applicability file, and exports an Excel workbook with Summary, Diagnostics, optional Debug and Custom Applicability, and Read Me sheets. A Long Values sheet is added when a value exceeds Excel's cell limit.
 
+## Application screenshots
+
+These are captures of the running desktop application using generated synthetic reference and DBB log inputs. They contain no customer data or actual vehicle logs. The demonstration uses the three result cases also covered by [`tools/ci_smoke.py`](tools/ci_smoke.py).
+
+### Analysis
+
+Load a CCS reference and standard or DBB logs, optionally add vehicle applicability, and choose the Excel output. The screen confirms input readiness before enabling **Run check** and offers an optional Debug sheet.
+
+![NeonObservatory Analysis with synthetic reference and DBB log inputs ready to run](docs/screenshots/neon-analysis-synthetic.jpg)
+
+### Findings
+
+The completed demonstration shows one found signal, one missing signal, one absent trigger, and zero null or empty values. Search and status controls help review the result table; **Open workbook** opens the exported Excel report.
+
+![NeonObservatory Findings showing the three result statuses and completed Excel export](docs/screenshots/neon-findings-synthetic.jpg)
+
 ## Desktop apps
 
 The redesigned macOS and Windows interface is in [`neon_observatory_macos.py`](neon_observatory_macos.py). It provides file validation, run progress, searchable findings, per-signal evidence, and a separate applicability view. The [UI makeover proposal](design/UI_MAKEOVER_PROPOSAL.md) covers the design rationale and remaining refinements.
