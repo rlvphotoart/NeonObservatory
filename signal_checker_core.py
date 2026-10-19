@@ -31,6 +31,17 @@ LOGS_REQUIRED = ["triggerOrContext", "message"]
 # Important: 0 is a valid value, not empty.
 NULL_STRINGS = {"", "null", "none", "empty", "[null]", "nan", "n/a", "na"}
 
+# CCS range labels and the CDP JSON keys describe the same measurement using
+# different, stable naming conventions. Keep these families narrow so a range
+# cannot accidentally match an unrelated signal in the same message.
+CDP_RANGE_PREFIXES = {
+    "DurationBatteryVoltage": "durationBatteryVoltage",
+    "DurationExternalTempRange": "durationExternalTempRange",
+    "DurationSOC_Battery14V": "durationSocBattery14V",
+    "DurationStopAutoForbidden": "durationStopAutoForbidden",
+    "TimeSpentRPMrange": "timeSpentRpMrange",
+}
+
 
 @dataclass
 class CheckConfig:
@@ -180,6 +191,32 @@ def clean_for_excel(value: Any) -> str:
     return str(value)
 
 
+def _cdp_range_number(value: str) -> Optional[str]:
+    """Convert one CCS range bound, e.g. -11,8 -> Minus11Dot8."""
+    if not re.fullmatch(r"-?\d+(?:,\d+)?", value):
+        return None
+    return ("Minus" if value.startswith("-") else "") + value.lstrip("-").replace(",", "Dot")
+
+
+def _cdp_range_alias(signal_long_name: str) -> Optional[str]:
+    for ccs_prefix, cdp_prefix in CDP_RANGE_PREFIXES.items():
+        prefix = f"{ccs_prefix}_"
+        if not signal_long_name.startswith(prefix):
+            continue
+        suffix = signal_long_name[len(prefix):]
+        if ccs_prefix == "DurationExternalTempRange" and suffix.startswith("Less_"):
+            bound = _cdp_range_number(suffix[len("Less_"):])
+            return f"{cdp_prefix}Less{bound}" if bound is not None else None
+        bounds = suffix.split("_")
+        if len(bounds) != 2:
+            return None
+        lower, upper = (_cdp_range_number(bound) for bound in bounds)
+        if lower is not None and upper is not None:
+            return f"{cdp_prefix}Between{lower}And{upper}"
+        return None
+    return None
+
+
 def candidate_keys_from_reference(
     signal_long_name: str,
     signal_short_name: str = "",
@@ -206,6 +243,12 @@ def candidate_keys_from_reference(
         add(long_name, "signal_long_name_exact")
         add(long_name[:1].lower() + long_name[1:] if long_name else long_name, "signal_long_name_lower_first")
         add(long_name.replace("_", ""), "signal_long_name_no_underscore")
+
+        cdp_range_alias = _cdp_range_alias(long_name)
+        if cdp_range_alias:
+            add(cdp_range_alias, "cdp_range_alias")
+        if long_name == "NbBrakePedalPressed":
+            add("numberBrakePedalPressed", "cdp_brake_pedal_alias")
 
         if long_name.startswith("DurationSpeedRange_"):
             suffix = long_name.replace("DurationSpeedRange_", "", 1)
@@ -1022,6 +1065,10 @@ def write_output(
                     {
                         "Field": "Signal match",
                         "Value": "Signal is searched only inside JSON data keys, using deterministic aliases from Signal long name / Signal name / Signal short name.",
+                    },
+                    {
+                        "Field": "CDP Journey aliases",
+                        "Value": "Battery voltage, external temperature, 14V battery SOC, stop-auto-forbidden, and RPM range names are converted to CDP Between/And keys with Dot and Minus bounds. NbBrakePedalPressed also matches numberBrakePedalPressed. Matched Key(s) shows the actual JSON key.",
                     },
                     {"Field": "Occurrence", "Value": "Signal Occurrences = number of trigger messages where the signal key was found."},
                     {"Field": "Values", "Value": "Values Seen contains all extracted values in occurrence order."},

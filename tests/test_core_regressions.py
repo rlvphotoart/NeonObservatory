@@ -188,6 +188,57 @@ class CoreRegressionTests(unittest.TestCase):
         self.assertEqual(summary.loc[0, "Values Seen"], "0")
         self.assertEqual(debug.loc[0, "Is Null / Empty"], "NO")
 
+    def test_changed_cdp_journey_signal_names_match_their_ccs_rows(self) -> None:
+        # Real CCS/CDP naming pairs from the U3302 Journey sample. In
+        # particular, commas and negative bounds must map to one exact range.
+        aliases = {
+            "DurationBatteryVoltage_6_11,8": "durationBatteryVoltageBetween6And11Dot8",
+            "DurationBatteryVoltage_11,8_12,8": "durationBatteryVoltageBetween11Dot8And12Dot8",
+            "DurationBatteryVoltage_12,8_13,2": "durationBatteryVoltageBetween12Dot8And13Dot2",
+            "DurationBatteryVoltage_13,2_13,6": "durationBatteryVoltageBetween13Dot2And13Dot6",
+            "DurationBatteryVoltage_13,6_14": "durationBatteryVoltageBetween13Dot6And14",
+            "DurationBatteryVoltage_14_14,4": "durationBatteryVoltageBetween14And14Dot4",
+            "DurationBatteryVoltage_14,4_14,9": "durationBatteryVoltageBetween14Dot4And14Dot9",
+            "DurationBatteryVoltage_14,9_18": "durationBatteryVoltageBetween14Dot9And18",
+            "DurationExternalTempRange_-10_0": "durationExternalTempRangeBetweenMinus10And0",
+            "DurationExternalTempRange_-20_-10": "durationExternalTempRangeBetweenMinus20AndMinus10",
+            "DurationExternalTempRange_-30_-20": "durationExternalTempRangeBetweenMinus30AndMinus20",
+            "DurationExternalTempRange_Less_-30": "durationExternalTempRangeLessMinus30",
+            "DurationSOC_Battery14V_69_75": "durationSocBattery14VBetween69And75",
+            "DurationSOC_Battery14V_75_80": "durationSocBattery14VBetween75And80",
+            "DurationSOC_Battery14V_80_85": "durationSocBattery14VBetween80And85",
+            "DurationSOC_Battery14V_85_90": "durationSocBattery14VBetween85And90",
+            "DurationSOC_Battery14V_90_100": "durationSocBattery14VBetween90And100",
+            "DurationStopAutoForbidden_0_1": "durationStopAutoForbiddenBetween0And1",
+            "DurationStopAutoForbidden_1_2": "durationStopAutoForbiddenBetween1And2",
+            "DurationStopAutoForbidden_2_3": "durationStopAutoForbiddenBetween2And3",
+            "NbBrakePedalPressed": "numberBrakePedalPressed",
+            "TimeSpentRPMrange_0_1500": "timeSpentRpMrangeBetween0And1500",
+            "TimeSpentRPMrange_1500_2000": "timeSpentRpMrangeBetween1500And2000",
+            "TimeSpentRPMrange_2000_2500": "timeSpentRpMrangeBetween2000And2500",
+            "TimeSpentRPMrange_2500_3000": "timeSpentRpMrangeBetween2500And3000",
+            "TimeSpentRPMrange_3000_3500": "timeSpentRpMrangeBetween3000And3500",
+            "TimeSpentRPMrange_3500_4000": "timeSpentRpMrangeBetween3500And4000",
+            "TimeSpentRPMrange_4000_6000": "timeSpentRpMrangeBetween4000And6000",
+            "TimeSpentRPMrange_6000_8000": "timeSpentRpMrangeBetween6000And8000",
+        }
+        self.assertEqual(len(aliases), 29)
+        for long_name, cdp_key in aliases.items():
+            with self.subTest(long_name=long_name):
+                matched, value, key, strategy = find_signal_in_message(
+                    json.dumps({"data": {cdp_key: 0}}), long_name
+                )
+                self.assertTrue(matched)
+                self.assertEqual(value, 0)
+                self.assertEqual(key, cdp_key)
+                self.assertTrue(strategy.startswith("cdp_"))
+
+        matched, _, _, _ = find_signal_in_message(
+            json.dumps({"data": {"durationBatteryVoltageBetween12Dot8And13Dot2": 1}}),
+            "DurationBatteryVoltage_11,8_12,8",
+        )
+        self.assertFalse(matched)
+
     def test_canonical_key_collisions_do_not_depend_on_json_order(self) -> None:
         for data in (
             {"Speed": None, "speed": 5},

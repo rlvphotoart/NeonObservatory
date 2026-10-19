@@ -54,6 +54,8 @@ The engine classifies each eligible reference row as `FOUND`, `SIGNAL NOT FOUND`
 
 Header variations in case, spaces, or punctuation are accepted. When `Report event` is empty for a row, the engine uses `Upload condition`. DBB trigger extraction also fills empty `triggerOrContext` cells in mixed logs. Input text such as leading-zero identifiers and literal `NA` is preserved. The report is written to a temporary file and replaced only after it is complete. Choosing an output path that is also an input path is rejected.
 
+For Journey logs, the engine also recognizes the CDP names for battery-voltage, external-temperature, 14V-battery-SOC, stop-auto-forbidden, and RPM ranges. For example, `DurationBatteryVoltage_11,8_12,8` matches `durationBatteryVoltageBetween11Dot8And12Dot8`. `NbBrakePedalPressed` matches `numberBrakePedalPressed`. The `Matched Key(s)` and `Match Strategy` columns show which JSON key was used; a value of `0` is still counted as present.
+
 To run the core regression tests and export smoke test from source:
 
 ```sh
