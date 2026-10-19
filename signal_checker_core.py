@@ -42,6 +42,31 @@ CDP_RANGE_PREFIXES = {
     "TimeSpentRPMrange": "timeSpentRpMrange",
 }
 
+# The BLMS CCS ranges use numeric bounds; CDP spells those bounds out. Keep
+# this list explicit so unrelated underscore-separated names never gain a
+# speculative match. The battery energy name also expands HVBat to HvBattery.
+CDP_BLMS_RANGE_STEMS = {
+    "Duration_ElecMachineTempDeg": "durationElecMachineTempDeg",
+    "Duration_HVBatWhPerUSOC": "durationHvBatteryWhPerUsoc",
+    "Duration_InverterTempDegEM": "durationInverterTempDegEm",
+    "Duration_PHEV_BLMS_HSG_ElecMachineTemperature": "durationPhevBlmsHsgElecMachineTemperature",
+    "Duration_PHEV_BLMS_HSG_InverterTemperature": "durationPhevBlmsHsgInverterTemperature",
+    "Duration_RearInverterTemperature": "durationRearInverterTemperature",
+    "Duration_RearTemperature": "durationRearTemperature",
+    "Nb_ElecMachineTempDeg": "nbElecMachineTempDeg",
+    "Nb_InverterTempDegEM": "nbInverterTempDegEm",
+    "Nb_InverterTempDegEM_V2": "nbInverterTempDegEmV2",
+    "Nb_PHEV_BLMS_HSG_ElecMachineTemperature": "nbPhevBlmsHsgElecMachineTemperature",
+    "Nb_PHEV_BLMS_HSG_InverterTemperature": "nbPhevBlmsHsgInverterTemperature",
+    "Nb_RearInverterTemperature": "nbRearInverterTemperature",
+    "Nb_RearTemperature": "nbRearTemperature",
+}
+
+CDP_EXACT_ALIASES = {
+    "HVBTemperatureMax": "hvBatteryTemperatureMax",
+    "HVBTemperatureMin": "hvBatteryTemperatureMin",
+}
+
 
 @dataclass
 class CheckConfig:
@@ -217,6 +242,19 @@ def _cdp_range_alias(signal_long_name: str) -> Optional[str]:
     return None
 
 
+def _cdp_blms_range_alias(signal_long_name: str) -> Optional[str]:
+    match = re.fullmatch(r"(.+)_(-?\d+(?:,\d+)?)_(-?\d+(?:,\d+)?)_BLMS", signal_long_name)
+    if match is None:
+        return None
+    stem, lower_bound, upper_bound = match.groups()
+    cdp_stem = CDP_BLMS_RANGE_STEMS.get(stem)
+    lower = _cdp_range_number(lower_bound)
+    upper = _cdp_range_number(upper_bound)
+    if cdp_stem is None or lower is None or upper is None:
+        return None
+    return f"{cdp_stem}Between{lower}And{upper}Blms"
+
+
 def candidate_keys_from_reference(
     signal_long_name: str,
     signal_short_name: str = "",
@@ -247,6 +285,11 @@ def candidate_keys_from_reference(
         cdp_range_alias = _cdp_range_alias(long_name)
         if cdp_range_alias:
             add(cdp_range_alias, "cdp_range_alias")
+        cdp_blms_alias = _cdp_blms_range_alias(long_name)
+        if cdp_blms_alias:
+            add(cdp_blms_alias, "cdp_blms_range_alias")
+        if long_name in CDP_EXACT_ALIASES:
+            add(CDP_EXACT_ALIASES[long_name], "cdp_exact_alias")
         if long_name == "NbBrakePedalPressed":
             add("numberBrakePedalPressed", "cdp_brake_pedal_alias")
 
@@ -1069,6 +1112,10 @@ def write_output(
                     {
                         "Field": "CDP Journey aliases",
                         "Value": "Battery voltage, external temperature, 14V battery SOC, stop-auto-forbidden, and RPM range names are converted to CDP Between/And keys with Dot and Minus bounds. NbBrakePedalPressed also matches numberBrakePedalPressed. Matched Key(s) shows the actual JSON key.",
+                    },
+                    {
+                        "Field": "CDP BLMS aliases",
+                        "Value": "Supported BLMS numeric ranges map to exact CDP Between/And keys. HVBTemperatureMax/Min map to hvBatteryTemperatureMax/Min. Matched Key(s) and Match Strategy identify the key and rule used.",
                     },
                     {"Field": "Occurrence", "Value": "Signal Occurrences = number of trigger messages where the signal key was found."},
                     {"Field": "Values", "Value": "Values Seen contains all extracted values in occurrence order."},

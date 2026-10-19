@@ -239,6 +239,61 @@ class CoreRegressionTests(unittest.TestCase):
         )
         self.assertFalse(matched)
 
+    def test_blms_ranges_and_battery_temperature_match_cdp_keys(self) -> None:
+        # Pairs verified in the supplied U323 CCS and CDP logs. A matching
+        # reference row must point to its own range, including the V2 variant.
+        pairs = {
+            "Duration_ElecMachineTempDeg_0_60_BLMS": "durationElecMachineTempDegBetween0And60Blms",
+            "Duration_ElecMachineTempDeg_60_70_BLMS": "durationElecMachineTempDegBetween60And70Blms",
+            "Duration_HVBatWhPerUSOC_0_10_BLMS": "durationHvBatteryWhPerUsocBetween0And10Blms",
+            "Duration_HVBatWhPerUSOC_10_90_BLMS": "durationHvBatteryWhPerUsocBetween10And90Blms",
+            "Duration_HVBatWhPerUSOC_90_100_BLMS": "durationHvBatteryWhPerUsocBetween90And100Blms",
+            "Duration_InverterTempDegEM_0_60_BLMS": "durationInverterTempDegEmBetween0And60Blms",
+            "Duration_InverterTempDegEM_60_70_BLMS": "durationInverterTempDegEmBetween60And70Blms",
+            "Duration_PHEV_BLMS_HSG_ElecMachineTemperature_0_60_BLMS": "durationPhevBlmsHsgElecMachineTemperatureBetween0And60Blms",
+            "Duration_PHEV_BLMS_HSG_ElecMachineTemperature_60_70_BLMS": "durationPhevBlmsHsgElecMachineTemperatureBetween60And70Blms",
+            "Duration_PHEV_BLMS_HSG_InverterTemperature_0_60_BLMS": "durationPhevBlmsHsgInverterTemperatureBetween0And60Blms",
+            "Duration_PHEV_BLMS_HSG_InverterTemperature_60_70_BLMS": "durationPhevBlmsHsgInverterTemperatureBetween60And70Blms",
+            "Duration_RearInverterTemperature_0_60_BLMS": "durationRearInverterTemperatureBetween0And60Blms",
+            "Duration_RearInverterTemperature_60_70_BLMS": "durationRearInverterTemperatureBetween60And70Blms",
+            "Duration_RearTemperature_0_60_BLMS": "durationRearTemperatureBetween0And60Blms",
+            "Duration_RearTemperature_60_70_BLMS": "durationRearTemperatureBetween60And70Blms",
+            "Nb_ElecMachineTempDeg_60_70_BLMS": "nbElecMachineTempDegBetween60And70Blms",
+            "Nb_InverterTempDegEM_60_70_BLMS": "nbInverterTempDegEmBetween60And70Blms",
+            "Nb_InverterTempDegEM_V2_0_60_BLMS": "nbInverterTempDegEmV2Between0And60Blms",
+            "Nb_PHEV_BLMS_HSG_ElecMachineTemperature_0_60_BLMS": "nbPhevBlmsHsgElecMachineTemperatureBetween0And60Blms",
+            "Nb_PHEV_BLMS_HSG_ElecMachineTemperature_60_70_BLMS": "nbPhevBlmsHsgElecMachineTemperatureBetween60And70Blms",
+            "Nb_PHEV_BLMS_HSG_InverterTemperature_0_60_BLMS": "nbPhevBlmsHsgInverterTemperatureBetween0And60Blms",
+            "Nb_PHEV_BLMS_HSG_InverterTemperature_60_70_BLMS": "nbPhevBlmsHsgInverterTemperatureBetween60And70Blms",
+            "Nb_RearInverterTemperature_0_60_BLMS": "nbRearInverterTemperatureBetween0And60Blms",
+            "Nb_RearInverterTemperature_60_70_BLMS": "nbRearInverterTemperatureBetween60And70Blms",
+            "Nb_RearTemperature_0_60_BLMS": "nbRearTemperatureBetween0And60Blms",
+            "Nb_RearTemperature_60_70_BLMS": "nbRearTemperatureBetween60And70Blms",
+            "HVBTemperatureMax": "hvBatteryTemperatureMax",
+            "HVBTemperatureMin": "hvBatteryTemperatureMin",
+        }
+        self.assertEqual(len(pairs), 28)
+        for reference_name, cdp_key in pairs.items():
+            with self.subTest(reference_name=reference_name):
+                matched, value, key, strategy = find_signal_in_message(
+                    json.dumps({"data": {cdp_key: 0}}), reference_name
+                )
+                self.assertTrue(matched)
+                self.assertEqual(value, 0)
+                self.assertEqual(key, cdp_key)
+                self.assertTrue(strategy.startswith("cdp_"))
+
+        matched, _, _, _ = find_signal_in_message(
+            json.dumps({"data": {"durationElecMachineTempDegBetween60And70Blms": 1}}),
+            "Duration_ElecMachineTempDeg_0_60_BLMS",
+        )
+        self.assertFalse(matched)
+        matched, _, _, _ = find_signal_in_message(
+            json.dumps({"data": {"nbInverterTempDegEmV2Between0And60Blms": 1}}),
+            "Nb_InverterTempDegEM_0_60_BLMS",
+        )
+        self.assertFalse(matched)
+
     def test_canonical_key_collisions_do_not_depend_on_json_order(self) -> None:
         for data in (
             {"Speed": None, "speed": 5},

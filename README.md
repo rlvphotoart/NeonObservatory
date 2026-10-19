@@ -56,6 +56,8 @@ Header variations in case, spaces, or punctuation are accepted. When `Report eve
 
 For Journey logs, the engine also recognizes the CDP names for battery-voltage, external-temperature, 14V-battery-SOC, stop-auto-forbidden, and RPM ranges. For example, `DurationBatteryVoltage_11,8_12,8` matches `durationBatteryVoltageBetween11Dot8And12Dot8`. `NbBrakePedalPressed` matches `numberBrakePedalPressed`. The `Matched Key(s)` and `Match Strategy` columns show which JSON key was used; a value of `0` is still counted as present.
 
+BLMS numeric ranges also match the corresponding CDP `Between…And…` keys for the supported electric-machine, inverter, rear-temperature, and battery-energy families. For example, `Duration_ElecMachineTempDeg_0_60_BLMS` matches `durationElecMachineTempDegBetween0And60Blms`. The CCS `HVBTemperatureMax` and `HVBTemperatureMin` names match `hvBatteryTemperatureMax` and `hvBatteryTemperatureMin`. These are explicit naming aliases; ordinary case differences are already handled by the canonical matcher. A report row should only be treated as found when `Signal Occurrences` is greater than zero.
+
 To run the core regression tests and export smoke test from source:
 
 ```sh
