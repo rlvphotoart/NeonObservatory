@@ -66,3 +66,7 @@ To run the core regression tests and export smoke test from source:
 ```
 
 The original interface remains available with `python signal_checker.py`. Both interfaces use the same [`signal_checker_core.py`](signal_checker_core.py) matching engine.
+
+## Project case study
+
+[Read the project case study](https://radulucavictor.ro/projects/neonobservatory/) for the workflow problem, my contribution and verification context. See [Radu Luca Victor's professional portfolio](https://radulucavictor.ro/) for engineering delivery, automotive validation, independent digital projects and the full CV.
