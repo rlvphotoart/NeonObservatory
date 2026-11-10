@@ -39,6 +39,8 @@ To build a Mac app on Apple Silicon:
 
 The build creates `dist/NeonObservatory-macOS-arm64.zip` containing `NeonObservatory.app`. It is ad hoc signed for local use and is not Apple notarized. Distribution to other Macs would require a Developer ID signature and notarization.
 
+The app version comes from [`VERSION`](VERSION) and is written into the macOS bundle and Windows executable when they are built.
+
 To build a Windows executable on Windows, install the same dependencies plus `pyinstaller` and `pillow`, then run `./build_windows.ps1` in PowerShell. The result is `dist/NeonObservatory.exe`. The executable is not Authenticode signed.
 
 GitHub Actions runs both builds on pushes to `main` and can be started manually from **Actions → Build desktop apps → Run workflow**. Download `NeonObservatory-macOS-arm64` or `NeonObservatory-Windows-x64` from a successful run's artifacts. The macOS artifact contains a ZIP with the `.app`; the Windows artifact contains the `.exe`. GitHub Actions artifacts are build outputs, not Apple notarized or Windows signed releases.
@@ -53,6 +55,8 @@ GitHub Actions runs both builds on pushes to `main` and can be started manually 
 The engine classifies each eligible reference row as `FOUND`, `SIGNAL NOT FOUND`, or `TRIGGER NOT FOUND`. `FOUND` means a matching signal key appeared under the matching trigger. A value of `0` is valid; empty or null values are counted separately. `Reference Row` identifies the original CCS row across Summary, Debug, and Custom Applicability. Diagnostics records how many rows were eligible, skipped, or had unusable triggers or messages.
 
 Header variations in case, spaces, or punctuation are accepted. When `Report event` is empty for a row, the engine uses `Upload condition`. DBB trigger extraction also fills empty `triggerOrContext` cells in mixed logs. Input text such as leading-zero identifiers and literal `NA` is preserved. The report is written to a temporary file and replaced only after it is complete. Choosing an output path that is also an input path is rejected.
+
+For DBB messages, trigger extraction checks `data.triggerOrContext`, `data.trigger`, `data.standardTrigger`, and `data.context`, then the same fields in `_headers` when needed. A legacy `context.triggerOrContext` field is also supported. A nonempty CSV `triggerOrContext` value remains authoritative. Context paths are matched exactly, so `UCD/Context/Ctx_Journey` and `UCD/Context/Ctx_Journey_Without_permit` remain separate events. Signal values are searched in the JSON `data` object.
 
 For Journey logs, the engine also recognizes the CDP names for battery-voltage, external-temperature, 14V-battery-SOC, stop-auto-forbidden, and RPM ranges. For example, `DurationBatteryVoltage_11,8_12,8` matches `durationBatteryVoltageBetween11Dot8And12Dot8`. `NbBrakePedalPressed` matches `numberBrakePedalPressed`. The `Matched Key(s)` and `Match Strategy` columns show which JSON key was used; a value of `0` is still counted as present.
 

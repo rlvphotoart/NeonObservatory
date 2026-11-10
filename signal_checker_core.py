@@ -424,9 +424,13 @@ def _extract_trigger_from_message(raw_message: Any) -> str:
     Extract trigger from DBB-style JSON message payload.
     Priority:
       1. context.triggerOrContext
-      2. data.trigger
-      3. data.standardTrigger
+      2. data.triggerOrContext / trigger / standardTrigger / context
+      3. _headers.triggerOrContext / trigger / standardTrigger / context
       4. root.triggerOrContext
+
+    DBB context messages can store their event in data.context while trigger
+    messages use data.trigger. Keep event strings exact: Ctx_Journey and
+    Ctx_Journey_Without_permit are different reference triggers.
     """
     if not isinstance(raw_message, str) or not raw_message.strip():
         return ""
@@ -439,24 +443,28 @@ def _extract_trigger_from_message(raw_message: Any) -> str:
     if not isinstance(payload, dict):
         return ""
 
-    context = payload.get("context", {})
-    data = payload.get("data", {})
+    def first_string(container: Any, keys: tuple[str, ...]) -> str:
+        if not isinstance(container, dict):
+            return ""
+        for key in keys:
+            value = container.get(key)
+            if isinstance(value, str):
+                value = normalize_text(value)
+                if value:
+                    return value
+        return ""
 
-    trigger_value = ""
+    context = first_string(payload.get("context"), ("triggerOrContext",))
+    if context:
+        return context
 
-    if isinstance(context, dict):
-        trigger_value = context.get("triggerOrContext", "") or ""
+    fields = ("triggerOrContext", "trigger", "standardTrigger", "context")
+    for section in (payload.get("data"), payload.get("_headers")):
+        trigger = first_string(section, fields)
+        if trigger:
+            return trigger
 
-    if not trigger_value and isinstance(data, dict):
-        trigger_value = data.get("trigger", "") or ""
-
-    if not trigger_value and isinstance(data, dict):
-        trigger_value = data.get("standardTrigger", "") or ""
-
-    if not trigger_value:
-        trigger_value = payload.get("triggerOrContext", "") or ""
-
-    return normalize_text(trigger_value)
+    return first_string(payload, ("triggerOrContext",))
 
 
 def enrich_dbb_logs_if_needed(df: pd.DataFrame) -> pd.DataFrame:
@@ -1123,7 +1131,7 @@ def write_output(
                     {"Field": "Status", "Value": "FOUND / SIGNAL NOT FOUND / TRIGGER NOT FOUND."},
                     {
                         "Field": "DBB support",
-                        "Value": "Blank or missing triggerOrContext values are extracted from JSON messages when available (context.triggerOrContext, data.trigger, data.standardTrigger).",
+                        "Value": "Blank or missing triggerOrContext values are extracted from JSON messages when available (context.triggerOrContext; data.triggerOrContext, trigger, standardTrigger, or context; then the same fields in _headers; then root triggerOrContext). Existing nonblank CSV trigger values take precedence. Context names are matched exactly.",
                     },
                     {
                         "Field": "Custom applicability",

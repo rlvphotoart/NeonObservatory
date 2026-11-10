@@ -110,6 +110,50 @@ class CoreRegressionTests(unittest.TestCase):
         logs = load_logs_file(str(logs_path))
         self.assertEqual(logs["triggerOrContext"].tolist(), ["ignition", "ignition", "manual"])
 
+    def test_dbb_context_in_data_or_headers_keeps_distinct_events(self) -> None:
+        journey = "UCD/Context/Ctx_Journey"
+        without_permit = "UCD/Context/Ctx_Journey_Without_permit"
+        logs_path = self._logs([
+            {"message": json.dumps({
+                "_headers": {"context": without_permit},
+                "data": {"context": journey, "tripEnergyConsumption": 0},
+            })},
+            {"message": json.dumps({
+                "_headers": {"dataProductName": "connected-maintenance-mmc"},
+                "data": {"context": without_permit, "engineRunningTime": 10},
+            })},
+            {"message": json.dumps({
+                "_headers": {"context": "header-event"}, "data": {"Speed": 1},
+            })},
+            {"message": json.dumps({
+                "_headers": {"trigger": "header-trigger"},
+                "data": {"trigger": "data-trigger", "Speed": 2},
+            })},
+            {"triggerOrContext": "column-event", "message": json.dumps({
+                "data": {"context": journey, "Speed": 3},
+            })},
+            {"message": json.dumps({
+                "_headers": {"dataProductName": "connected-maintenance-mmc"},
+                "data": {"context": {"unexpected": "object"}, "Speed": 4},
+            })},
+        ])
+
+        logs = load_logs_file(str(logs_path))
+        self.assertEqual(logs["triggerOrContext"].tolist(), [
+            journey, without_permit, "header-event", "data-trigger", "column-event", "",
+        ])
+        self.assertEqual(logs["Log trigger source"].tolist(), [
+            "message", "message", "message", "message", "column", "",
+        ])
+
+        reference_path = self._reference([
+            {"Signal long name": "TripEnergyConsumption", "Signal short name": "TEC", "Report event": journey},
+            {"Signal long name": "EngineRunningTime", "Signal short name": "ERT", "Report event": without_permit},
+        ])
+        summary, _ = self._run(reference_path, logs_path)
+        self.assertEqual(summary["Status"].tolist(), ["FOUND", "FOUND"])
+        self.assertEqual(summary["Signal Occurrences"].tolist(), [1, 1])
+
     def test_output_cannot_replace_an_input_workbook(self) -> None:
         reference_path = self.folder / "reference.xlsx"
         logs_path = self.folder / "logs.xlsx"

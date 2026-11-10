@@ -31,8 +31,11 @@ jobs:
       - name: Verify Apple Silicon artifact
         run: |
           test -f dist/NeonObservatory-macOS-arm64.zip
-          test "$(lipo -archs dist/NeonObservatory.app/Contents/MacOS/NeonObservatory)" = arm64
-          unzip -l dist/NeonObservatory-macOS-arm64.zip | grep 'NeonObservatory.app/Contents/MacOS/NeonObservatory'
+          ditto -x -k dist/NeonObservatory-macOS-arm64.zip "$RUNNER_TEMP/neon-release"
+          app="$RUNNER_TEMP/neon-release/NeonObservatory.app"
+          test "$(lipo -archs "$app/Contents/MacOS/NeonObservatory")" = arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$(cat VERSION)"
+          codesign --verify --deep --strict "$app"
       - uses: actions/upload-artifact@v7
         with:
           name: NeonObservatory-macOS-arm64
@@ -68,6 +71,10 @@ jobs:
             }
           } finally {
             $stream.Dispose()
+          }
+          $version = (Get-Content VERSION -Raw).Trim()
+          if ((Get-Item 'dist/NeonObservatory.exe').VersionInfo.ProductVersion -ne $version) {
+            throw 'Windows executable version does not match VERSION'
           }
       - uses: actions/upload-artifact@v7
         with:
