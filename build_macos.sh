@@ -26,8 +26,14 @@ release_dir="$(mktemp -d -t neon-observatory-release)"
 trap 'rm -rf "$release_dir"' EXIT
 ditto --norsrc --noqtn dist/NeonObservatory.app "$release_dir/NeonObservatory.app"
 xattr -cr "$release_dir/NeonObservatory.app"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$release_dir/NeonObservatory.app/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_VERSION" "$release_dir/NeonObservatory.app/Contents/Info.plist"
+plist="$release_dir/NeonObservatory.app/Contents/Info.plist"
+for key in CFBundleShortVersionString CFBundleVersion; do
+  if /usr/libexec/PlistBuddy -c "Print :$key" "$plist" >/dev/null 2>&1; then
+    /usr/libexec/PlistBuddy -c "Set :$key $APP_VERSION" "$plist"
+  else
+    /usr/libexec/PlistBuddy -c "Add :$key string $APP_VERSION" "$plist"
+  fi
+done
 codesign --force --deep --sign - "$release_dir/NeonObservatory.app"
 codesign --verify --deep --strict "$release_dir/NeonObservatory.app"
 ditto -c -k --keepParent "$release_dir/NeonObservatory.app" dist/NeonObservatory-macOS-arm64.zip
