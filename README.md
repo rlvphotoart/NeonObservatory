@@ -69,6 +69,8 @@ To run the core regression tests and export smoke test from source:
 .venv/bin/python -m tools.ci_smoke
 ```
 
+To check the desktop layout (needs a display; on Linux use `xvfb-run`), run `.venv/bin/python -m tools.ui_smoke`. It runs a synthetic check at 1360 × 880 and 960 × 680 and fails if the Evidence panel collapses or **Run check** / **Open workbook** fall outside the window.
+
 The original interface remains available with `python signal_checker.py`. Both interfaces use the same [`signal_checker_core.py`](signal_checker_core.py) matching engine.
 
 ## Project case study
