@@ -25,6 +25,7 @@ $versionTemplate.Replace('@VERSION_TUPLE@', $versionTuple).Replace('@VERSION_STR
     --icon (Join-Path $root "assets/NeonObservatory.ico") `
     --version-file $versionFile `
     --collect-all customtkinter `
+    --add-data "$(Join-Path $root 'design/directions/tokens_*.json');design/directions" `
     --hidden-import openpyxl `
     --hidden-import xlrd `
     --specpath $specDir `

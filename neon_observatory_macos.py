@@ -31,27 +31,33 @@ from signal_checker_core import (
 
 APP_VERSION = "2.2.1"
 
-# Colour tokens -----------------------------------------------------------------
-BG = "#0B1117"
-PANEL = "#121B24"
-RAISED = "#192631"
-ZEBRA = "#152029"
-BORDER = "#2D414C"
-TEXT = "#E9F2F5"
-MUTED = "#A8BCC5"
-ACCENT = "#58D6D1"
-ACCENT_HOVER = "#78E9E2"
-FOUND = "#75D6AC"
-MISSING = "#F2C879"
-ABSENT = "#F58F8F"
+from themes import SKINS, get_theme, load_settings, save_skin
 
-# Type scale --------------------------------------------------------------------
-SIZE_SMALL = 12
-SIZE_BODY = 13
-SIZE_LABEL = 15
-SIZE_TITLE = 18
-SIZE_PAGE = 24
-SIZE_METRIC = 26
+# Resolve once, before any widgets are constructed. Changes apply on restart.
+ACTIVE_THEME = get_theme(load_settings()["skin"])
+BG = ACTIVE_THEME.BG
+PANEL = ACTIVE_THEME.PANEL
+RAISED = ACTIVE_THEME.RAISED
+ZEBRA = ACTIVE_THEME.ZEBRA
+BORDER = ACTIVE_THEME.BORDER
+TEXT = ACTIVE_THEME.TEXT
+MUTED = ACTIVE_THEME.MUTED
+ACCENT = ACTIVE_THEME.ACCENT
+ACCENT_HOVER = ACTIVE_THEME.ACCENT_HOVER
+ACCENT_ON = ACTIVE_THEME.ACCENT_ON
+FOUND = ACTIVE_THEME.FOUND
+MISSING = ACTIVE_THEME.MISSING
+ABSENT = ACTIVE_THEME.ABSENT
+DISABLED = ACTIVE_THEME.DISABLED
+SIZE_SMALL = ACTIVE_THEME.SIZE_SMALL
+SIZE_BODY = ACTIVE_THEME.SIZE_BODY
+SIZE_LABEL = ACTIVE_THEME.SIZE_LABEL
+SIZE_TITLE = ACTIVE_THEME.SIZE_TITLE
+SIZE_PAGE = ACTIVE_THEME.SIZE_PAGE
+SIZE_METRIC = ACTIVE_THEME.SIZE_METRIC
+RADIUS_PANEL = ACTIVE_THEME.RADIUS_PANEL
+RADIUS_BUTTON = ACTIVE_THEME.RADIUS_BUTTON
+RADIUS_BADGE = ACTIVE_THEME.RADIUS_BADGE
 
 if sys.platform == "darwin":
     MONO_FAMILY = "Menlo"
@@ -98,9 +104,10 @@ PAGE_DESCRIPTIONS = {
     "Analysis": "Load a CCS reference and vehicle logs, then check the signals.",
     "Findings": "Inspect each result and its matching evidence before sharing the workbook.",
     "Activity": "Local execution events for this session.",
+    "Settings": "Personal preferences for this device.",
 }
 
-ctk.set_appearance_mode("dark")
+ctk.set_appearance_mode(ACTIVE_THEME.mode)
 
 
 def plural(count: int, word: str, suffix: str = "s") -> str:
@@ -186,6 +193,7 @@ class Observatory(ctk.CTk):
             "Analysis": self._analysis_page(),
             "Findings": self._findings_page(),
             "Activity": self._activity_page(),
+            "Settings": self._settings_page(),
         }
         self.show_page("Analysis")
         self._update_nav()
@@ -207,11 +215,11 @@ class Observatory(ctk.CTk):
             row=1, column=0, sticky="ew", padx=24, pady=(0, 34)
         )
         self.nav: dict[str, ctk.CTkButton] = {}
-        for row, label in enumerate(("Analysis", "Findings", "Activity"), start=2):
+        for row, label in enumerate(("Analysis", "Findings", "Activity", "Settings"), start=2):
             self.nav[label] = ctk.CTkButton(
-                side, text=label, anchor="w", height=43, corner_radius=9,
+                side, text=label, anchor="w", height=43, corner_radius=RADIUS_BUTTON,
                 fg_color="transparent", hover_color=RAISED, text_color=MUTED,
-                text_color_disabled="#5D707A", font=font(SIZE_LABEL),
+                text_color_disabled=DISABLED, font=font(SIZE_LABEL),
                 command=lambda name=label: self.show_page(name),
             )
             self.nav[label].grid(row=row, column=0, sticky="ew", padx=13, pady=3)
@@ -233,7 +241,7 @@ class Observatory(ctk.CTk):
         self.top_status.grid(row=0, column=1, rowspan=2, sticky="e")
         self.new_check_button = ctk.CTkButton(
             bar, text="New check", width=100, height=31, fg_color=RAISED,
-            hover_color=BORDER, text_color=TEXT, command=self._new_check,
+            hover_color=RAISED, text_color=TEXT, command=self._new_check,
         )
         self.new_check_button.grid(row=0, column=2, rowspan=2, sticky="e", padx=(15, 0))
 
@@ -255,7 +263,7 @@ class Observatory(ctk.CTk):
         file_menu.add_command(label="Run Check", command=self._run, accelerator=f"{shortcut}R")
         file_menu.add_command(label="Open Workbook", command=self._open_workbook, accelerator=f"{shortcut}E")
         menu.add_cascade(label="File", menu=file_menu)
-        for number, page in enumerate(("Analysis", "Findings", "Activity"), start=1):
+        for number, page in enumerate(("Analysis", "Findings", "Activity", "Settings"), start=1):
             view_menu.add_command(label=page, command=lambda name=page: self.show_page(name),
                                   accelerator=f"{shortcut}{number}")
             self.bind_all(f"<{modifier}-Key-{number}>", lambda _event, name=page: self.show_page(name))
@@ -313,7 +321,7 @@ class Observatory(ctk.CTk):
                                            font=font(SIZE_SMALL), wraplength=680, justify="left")
         self.progress_label.grid(row=3, column=0, sticky="ew", padx=21, pady=(0, 14))
         self.run_button = ctk.CTkButton(run_panel, text="Run check", width=160, height=43,
-                                        fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color=BG,
+                                        fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color=ACCENT_ON,
                                         font=font(SIZE_LABEL, bold=True), command=self._run)
         self.run_button.grid(row=0, column=1, rowspan=4, padx=21, pady=18)
         self._update_readiness()
@@ -327,7 +335,7 @@ class Observatory(ctk.CTk):
         ctk.CTkLabel(card, text=title, font=font(SIZE_TITLE - 1, bold=True),
                      text_color=TEXT).grid(row=0, column=0, sticky="w", padx=20, pady=(17, 3))
         chip = ctk.CTkLabel(card, text="", font=font(SIZE_SMALL, bold=True), text_color=MUTED,
-                            fg_color=RAISED, corner_radius=8, height=24)
+                            fg_color=RAISED, corner_radius=RADIUS_BADGE, height=24)
         chip.grid(row=0, column=1, sticky="e", padx=(8, 18), pady=(17, 3))
         ctk.CTkLabel(card, text=subtitle, text_color=MUTED,
                      font=font(SIZE_SMALL)).grid(row=1, column=0, columnspan=2, sticky="w", padx=20)
@@ -341,12 +349,12 @@ class Observatory(ctk.CTk):
         actions = ctk.CTkFrame(card, fg_color="transparent")
         actions.grid(row=4, column=0, columnspan=2, sticky="w", padx=20, pady=(0, 18))
         choose_button = ctk.CTkButton(actions, text="Choose file" if key != "output" else "Save as…", width=104,
-                                      height=32, fg_color=RAISED, hover_color=BORDER, text_color=TEXT,
+                                      height=32, fg_color=RAISED, hover_color=RAISED, text_color=TEXT,
                                       command=choose)
         choose_button.pack(side="left", padx=(0, 7))
         secondary = ctk.CTkButton(actions, text="Preview" if key != "output" else "Open folder", width=96,
                                   height=32, fg_color="transparent", border_width=1, border_color=BORDER,
-                                  hover_color=RAISED, text_color=TEXT, text_color_disabled="#5D707A",
+                                  hover_color=RAISED, text_color=TEXT, text_color_disabled=DISABLED,
                                   command=lambda k=key: self._preview_or_open(k))
         secondary.pack(side="left")
         widgets = {"card": card, "chip": chip, "name": name, "meta": meta, "choose": choose_button,
@@ -354,7 +362,7 @@ class Observatory(ctk.CTk):
         if key == "custom":
             widgets["remove"] = ctk.CTkButton(actions, text="Remove", width=75, height=32,
                                               fg_color="transparent", hover_color=RAISED,
-                                              text_color=MUTED, text_color_disabled="#5D707A",
+                                              text_color=MUTED, text_color_disabled=DISABLED,
                                               command=self._remove_custom)
             widgets["remove"].pack(side="left", padx=(7, 0))
         if key == "output":
@@ -424,7 +432,9 @@ class Observatory(ctk.CTk):
         self.search_entry.bind("<KeyRelease>", self._schedule_populate)
         self.search_entry.bind("<Escape>", self._clear_search)
         self.status_menu = ctk.CTkOptionMenu(toolbar, values=["All", "Found", "Signal missing", "Trigger absent"],
-                                             fg_color=RAISED, button_color=BORDER, text_color=TEXT,
+                                             fg_color=RAISED, button_color=RAISED, text_color=TEXT,
+                                             button_hover_color=RAISED, dropdown_fg_color=PANEL,
+                                             dropdown_text_color=TEXT, dropdown_hover_color=RAISED,
                                              command=self._set_filter, width=145)
         self.status_menu.grid(row=0, column=3, sticky="e")
 
@@ -482,13 +492,13 @@ class Observatory(ctk.CTk):
         Tooltip(self.export_label, lambda: self.completed_output_path)
         self.reveal_button = ctk.CTkButton(
             footer, text="Reveal", width=90, fg_color="transparent", border_width=1, border_color=BORDER,
-            hover_color=RAISED, text_color=TEXT, text_color_disabled="#5D707A", state="disabled",
+            hover_color=RAISED, text_color=TEXT, text_color_disabled=DISABLED, state="disabled",
             command=lambda: self._open_path(str(Path(self.completed_output_path).parent)),
         )
         self.reveal_button.grid(row=0, column=1, padx=(0, 8))
         self.open_workbook_button = ctk.CTkButton(
             footer, text="Open workbook", width=140, fg_color=ACCENT,
-            hover_color=ACCENT_HOVER, text_color=BG, state="disabled", command=self._open_workbook,
+            hover_color=ACCENT_HOVER, text_color=ACCENT_ON, state="disabled", command=self._open_workbook,
         )
         self.open_workbook_button.grid(row=0, column=2, padx=(0, 12), pady=10)
         return page
@@ -509,9 +519,42 @@ class Observatory(ctk.CTk):
         self.activity_text.configure(state="disabled")
         return page
 
+    def _settings_page(self) -> ctk.CTkFrame:
+        page = ctk.CTkFrame(self.content, fg_color=BG, corner_radius=0)
+        page.grid_columnconfigure(0, weight=1)
+        panel = self._panel(page)
+        panel.grid(row=0, column=0, sticky="ew", pady=(4, 23))
+        panel.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(panel, text="Appearance", text_color=TEXT,
+                     font=font(SIZE_TITLE, bold=True)).grid(row=0, column=0, sticky="w", padx=22, pady=(20, 12))
+        self.saved_skin = load_settings()["skin"]
+        self.appearance_selector = ctk.CTkOptionMenu(
+            panel, values=list(SKINS.values()), command=self._save_appearance,
+            width=300, fg_color=RAISED, button_color=RAISED, button_hover_color=RAISED,
+            text_color=TEXT, dropdown_fg_color=PANEL, dropdown_text_color=TEXT,
+            dropdown_hover_color=RAISED, font=font(), dropdown_font=font(),
+        )
+        self.appearance_selector.set(SKINS[self.saved_skin])
+        self.appearance_selector.grid(row=1, column=0, sticky="w", padx=22, pady=(0, 12))
+        self.appearance_note = ctk.CTkLabel(panel, text="Applies after restart", text_color=MUTED,
+                                           font=font(SIZE_BODY))
+        self.appearance_note.grid(row=2, column=0, sticky="w", padx=22, pady=(0, 20))
+        return page
+
+    def _save_appearance(self, label: str) -> None:
+        skin = next(key for key, value in SKINS.items() if value == label)
+        try:
+            save_skin(skin)
+        except OSError:
+            self.appearance_selector.set(SKINS[self.saved_skin])
+            messagebox.showerror("Appearance", "Could not save your preference. Check access to your settings folder.")
+            return
+        self.saved_skin = skin
+        self.appearance_note.configure(text="Applies after restart")
+
     # ----------------------------------------------------------------- helpers
     def _panel(self, parent):
-        return ctk.CTkFrame(parent, fg_color=PANEL, border_width=1, border_color=BORDER, corner_radius=13)
+        return ctk.CTkFrame(parent, fg_color=PANEL, border_width=1, border_color=BORDER, corner_radius=RADIUS_PANEL)
 
     def _tab_button(self, parent, name: str, col: int) -> ctk.CTkButton:
         button = ctk.CTkButton(parent, text=name, width=110, fg_color=RAISED if col == 0 else "transparent",
@@ -530,8 +573,8 @@ class Observatory(ctk.CTk):
         style.configure("Results.Treeview.Heading", background=RAISED, foreground=MUTED,
                         relief="flat", borderwidth=0, bordercolor=RAISED, lightcolor=RAISED,
                         darkcolor=RAISED, font=self.table_heading_font, padding=(6, 6))
-        style.map("Results.Treeview", background=[("selected", BORDER)], foreground=[("selected", TEXT)])
-        style.map("Results.Treeview.Heading", background=[("active", BORDER)])
+        style.map("Results.Treeview", background=[("selected", ACCENT)], foreground=[("selected", ACCENT_ON)])
+        style.map("Results.Treeview.Heading", background=[("active", RAISED)])
         for orient in ("Vertical", "Horizontal"):
             name = f"Results.{orient}.TScrollbar"
             style.configure(name, background=RAISED, troughcolor=PANEL, bordercolor=PANEL,

@@ -1,0 +1,56 @@
+{
+  "name": "C · Observatory Refined",
+  "positioning": "Evoluția paletei teal actuale: același caracter „observator”, dar mai calm, cu mai puțin neon și mai multă ierarhie, în ton enterprise.",
+  "modes": {
+    "dark": {
+      "BG": "#0F1A20",
+      "PANEL": "#16232B",
+      "RAISED": "#1E2E38",
+      "ZEBRA": "#1A2831",
+      "BORDER": "#5C7886",
+      "TEXT": "#E4EDF0",
+      "MUTED": "#9FB4BE",
+      "ACCENT": "#4DB8B3",
+      "ACCENT_HOVER": "#6BCBC6",
+      "ACCENT_ON": "#06201F",
+      "FOUND": "#6DCB9F",
+      "MISSING": "#E0BB6E",
+      "ABSENT": "#EE8E8E"
+    }
+  },
+  "fonts": {
+    "macOS": {
+      "ui": "SF Pro Text / Helvetica Neue",
+      "mono": "Menlo"
+    },
+    "windows": {
+      "ui": "Segoe UI",
+      "mono": "Consolas"
+    },
+    "fallback": "Inter (OFL, opțional bundle) apoi sistem",
+    "note": "Toate fonturile sunt preinstalate pe OS sau OFL gratuite; nicio licență plătită."
+  },
+  "typeScale": {
+    "SIZE_SMALL": 12,
+    "SIZE_BODY": 13,
+    "SIZE_LABEL": 14,
+    "SIZE_TITLE": 18,
+    "SIZE_PAGE": 24,
+    "SIZE_METRIC": 28
+  },
+  "status": {
+    "FOUND": {
+      "symbol": "✓",
+      "label": "Găsit"
+    },
+    "MISSING": {
+      "symbol": "▲",
+      "label": "Lipsă parțială / de verificat"
+    },
+    "ABSENT": {
+      "symbol": "✕",
+      "label": "Absent"
+    }
+  },
+  "statusNote": "Status = simbol + text + culoare (niciodată doar culoare). Simbolurile au forme diferite (✓ ▲ ✕) → lizibile și pentru daltonism."
+}
