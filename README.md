@@ -76,3 +76,20 @@ The original interface remains available with `python signal_checker.py`. Both i
 ## Project case study
 
 [Read the project case study](https://radulucavictor.ro/projects/neonobservatory/) for the workflow problem, my contribution and verification context. See [Radu Luca Victor's professional portfolio](https://radulucavictor.ro/) for engineering delivery, automotive validation, independent digital projects and the full CV.
+
+## Appearance
+
+Settings → Appearance offers C · Observatory Refined (default), B · Graphite Pro,
+A · Engineering Light, Teal Classic, and Legacy Stitch. A selection is saved
+immediately and applies after closing and reopening the app.
+
+Preferences live in `~/Library/Application Support/NeonObservatory/settings.json`
+on macOS and `%APPDATA%\NeonObservatory\settings.json` on Windows. Missing,
+unreadable, corrupt, or unknown skin preferences fall back to C. Other valid
+settings are retained when saving an appearance choice.
+
+Run the complete test suite with `python -m pip install pytest` then
+`python -m pytest tests`. On a Linux virtual desktop, `xvfb-run -a -s '-screen 0
+1440x1000x24' python -m tools.skin_smoke --output skin-screenshots` verifies all
+five skins and captures Analysis, Findings and Settings using synthetic data.
+The PR verification workflow uploads these 15 images as `skin-screenshots`.

@@ -18,6 +18,8 @@ iconutil -c icns assets/NeonObservatory.iconset -o assets/NeonObservatory.icns
   --icon assets/NeonObservatory.icns \
   --osx-bundle-identifier com.rlvphotoart.neonobservatory \
   --collect-all customtkinter \
+  --add-data "$PWD/design/directions/tokens_*.json:design/directions" \
+  --specpath build/macos-spec \
   --hidden-import openpyxl \
   --hidden-import xlrd \
   neon_observatory_macos.py

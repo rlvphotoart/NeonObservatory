@@ -1,0 +1,56 @@
+{
+  "name": "B · Graphite Pro",
+  "positioning": "Grafit neutru închis, pentru ore lungi de lucru (JetBrains/Datadog); accentul albastru e folosit rar, culorile de status poartă semnalul.",
+  "modes": {
+    "dark": {
+      "BG": "#16181C",
+      "PANEL": "#1E2126",
+      "RAISED": "#272B31",
+      "ZEBRA": "#22252B",
+      "BORDER": "#6A7280",
+      "TEXT": "#E6E8EB",
+      "MUTED": "#A3AAB4",
+      "ACCENT": "#6CA8F0",
+      "ACCENT_HOVER": "#8DBBF5",
+      "ACCENT_ON": "#0B1420",
+      "FOUND": "#5FCB8D",
+      "MISSING": "#E5B454",
+      "ABSENT": "#F0888A"
+    }
+  },
+  "fonts": {
+    "macOS": {
+      "ui": "SF Pro Text / Helvetica Neue",
+      "mono": "Menlo"
+    },
+    "windows": {
+      "ui": "Segoe UI",
+      "mono": "Consolas"
+    },
+    "fallback": "Inter (OFL, opțional bundle) apoi sistem",
+    "note": "Toate fonturile sunt preinstalate pe OS sau OFL gratuite; nicio licență plătită."
+  },
+  "typeScale": {
+    "SIZE_SMALL": 12,
+    "SIZE_BODY": 13,
+    "SIZE_LABEL": 14,
+    "SIZE_TITLE": 18,
+    "SIZE_PAGE": 24,
+    "SIZE_METRIC": 28
+  },
+  "status": {
+    "FOUND": {
+      "symbol": "✓",
+      "label": "Găsit"
+    },
+    "MISSING": {
+      "symbol": "▲",
+      "label": "Lipsă parțială / de verificat"
+    },
+    "ABSENT": {
+      "symbol": "✕",
+      "label": "Absent"
+    }
+  },
+  "statusNote": "Status = simbol + text + culoare (niciodată doar culoare). Simbolurile au forme diferite (✓ ▲ ✕) → lizibile și pentru daltonism."
+}
