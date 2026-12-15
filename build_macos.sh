@@ -15,14 +15,14 @@ iconutil -c icns assets/NeonObservatory.iconset -o assets/NeonObservatory.icns
 "$PYTHON" -m PyInstaller \
   --noconfirm --clean --windowed \
   --name NeonObservatory \
-  --icon assets/NeonObservatory.icns \
+  --icon "$PWD/assets/NeonObservatory.icns" \
   --osx-bundle-identifier com.rlvphotoart.neonobservatory \
   --collect-all customtkinter \
   --add-data "$PWD/design/directions/tokens_*.json:design/directions" \
   --specpath build/macos-spec \
   --hidden-import openpyxl \
   --hidden-import xlrd \
-  neon_observatory_macos.py
+  "$PWD/neon_observatory_macos.py"
 
 release_dir="$(mktemp -d -t neon-observatory-release)"
 trap 'rm -rf "$release_dir"' EXIT
