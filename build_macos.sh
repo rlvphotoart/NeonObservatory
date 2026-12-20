@@ -15,7 +15,7 @@ iconutil -c icns assets/NeonObservatory.iconset -o assets/NeonObservatory.icns
 "$PYTHON" -m PyInstaller \
   --noconfirm --clean --windowed \
   --name NeonObservatory \
-  --icon assets/NeonObservatory.icns \
+  --icon "$PWD/assets/NeonObservatory.icns" \
   --osx-bundle-identifier com.rlvphotoart.neonobservatory \
   --collect-all customtkinter \
   --add-data "$PWD/design/directions/tokens_*.json:design/directions" \
