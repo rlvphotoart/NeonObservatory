@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('design/directions/tokens_*.json', 'design/directions')]
+datas = [('design/directions/tokens_*.json', 'design/directions'), ('assets/ui/*.png', 'assets/ui')]
 binaries = []
 hiddenimports = ['openpyxl', 'xlrd']
 tmp_ret = collect_all('customtkinter')

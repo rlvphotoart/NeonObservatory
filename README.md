@@ -4,7 +4,7 @@ A local desktop tool for checking vehicle log signals against a CCS reference. I
 
 ## Application screenshots
 
-These are captures of the running desktop application using generated synthetic reference and DBB log inputs. They contain no customer data or actual vehicle logs. The demonstration uses the three result cases also covered by [`tools/ci_smoke.py`](tools/ci_smoke.py).
+These are captures of the running desktop application using generated synthetic reference and DBB log inputs. They contain no customer data or actual vehicle logs; the header is labelled **Synthetic demo data**. The demonstration uses the three result cases also covered by [`tools/ci_smoke.py`](tools/ci_smoke.py). The screenshots are captured on a Linux virtual display by [`tools/skin_smoke.py`](tools/skin_smoke.py).
 
 ### Analysis
 
@@ -14,13 +14,13 @@ Load a CCS reference and standard or DBB logs, optionally add vehicle applicabil
 
 ### Findings
 
-The completed demonstration shows one found signal, one missing signal, one absent trigger, and zero null or empty values. Search and status controls help review the result table; **Open workbook** opens the exported Excel report.
+The completed demonstration shows one found signal, one missing signal, one absent trigger, and zero null or empty values, each as a rubber-stamp mark. Search and the All / Found / Missing / Trigger / Null filter help review the result table; the Evidence panel explains the selected stamp, shows the matching log lines and says what to check next. **Open workbook** opens the exported Excel report.
 
 ![NeonObservatory Findings showing the three result statuses and completed Excel export](docs/screenshots/neon-findings-synthetic.jpg)
 
 ## Desktop apps
 
-The redesigned macOS and Windows interface is in [`neon_observatory_macos.py`](neon_observatory_macos.py). It provides file validation, run progress, searchable findings, per-signal evidence, and a separate applicability view. The [UI makeover proposal](design/UI_MAKEOVER_PROPOSAL.md) covers the design rationale and remaining refinements.
+The redesigned macOS and Windows interface is in [`neon_observatory_macos.py`](neon_observatory_macos.py). It provides file validation, run progress, searchable findings, per-signal evidence, and a separate applicability view. The interface uses the **Inspection stamps** design: a paper-coloured workspace, a navy sidebar, and status shown as stamps — FOUND, MISSING, NO TRIGGER, and EMPTY (found, but with null or empty values; the workbook still lists these as `FOUND`). The [UI makeover proposal](design/UI_MAKEOVER_PROPOSAL.md) covers the earlier design rationale.
 
 To run from source:
 
@@ -79,17 +79,17 @@ The original interface remains available with `python signal_checker.py`. Both i
 
 ## Appearance
 
-Settings → Appearance offers C · Observatory Refined (default), B · Graphite Pro,
-A · Engineering Light, Teal Classic, and Legacy Stitch. A selection is saved
-immediately and applies after closing and reopening the app.
+The app has one appearance, **Inspection stamps**. The earlier dark skins (Observatory Refined, Graphite Pro, Engineering Light, Teal Classic and Legacy Stitch) were retired with this redesign; a saved preference that names one of them opens Inspection stamps instead.
+
+Fonts: the interface uses Libre Franklin and IBM Plex Mono when they are installed, otherwise Segoe UI and Consolas on Windows or Helvetica Neue and Menlo on macOS. The status stamps are PNG images drawn with Saira Stencil One ([`assets/fonts`](assets/fonts), SIL Open Font License) and the icons come from [Lucide](assets/ui/icons-src/LUCIDE-LICENSE.txt) (ISC). Regenerate them with `python tools/make_ui_assets.py` (needs `pillow` and `cairosvg`; not needed to run or build the app).
 
 Preferences live in `~/Library/Application Support/NeonObservatory/settings.json`
 on macOS and `%APPDATA%\NeonObservatory\settings.json` on Windows. Missing,
-unreadable, corrupt, or unknown skin preferences fall back to C. Other valid
+unreadable, corrupt, or unknown preferences fall back to Inspection stamps. Other valid
 settings are retained when saving an appearance choice.
 
 Run the complete test suite with `python -m pip install pytest` then
 `python -m pytest tests`. On a Linux virtual desktop, `xvfb-run -a -s '-screen 0
-1440x1000x24' python -m tools.skin_smoke --output skin-screenshots` verifies all
-five skins and captures Analysis, Findings and Settings using synthetic data.
-The PR verification workflow uploads these 15 images as `skin-screenshots`.
+1440x1000x24' python -m tools.skin_smoke --output skin-screenshots` runs a synthetic check
+and captures Analysis, Findings, Activity and Settings.
+The PR verification workflow uploads these images as `skin-screenshots`.

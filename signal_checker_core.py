@@ -1186,9 +1186,16 @@ def auto_format_excel(output_path: Path) -> None:
 
     wb = load_workbook(output_path)
     header_fill = PatternFill(fill_type="solid", fgColor="D9EAF7")
+    # Status colours follow the desktop stamps: found green, signal missing red,
+    # trigger absent amber, not in the CCS summary violet. Cell values are unchanged.
     found_fill = PatternFill(fill_type="solid", fgColor="E8F5E9")
     missing_fill = PatternFill(fill_type="solid", fgColor="FDE9E7")
     warn_fill = PatternFill(fill_type="solid", fgColor="FFF4CC")
+    other_fill = PatternFill(fill_type="solid", fgColor="EFEAFB")
+    found_font = Font(bold=True, color="1F7A4D")
+    missing_font = Font(bold=True, color="B8322A")
+    trigger_font = Font(bold=True, color="94600F")
+    other_font = Font(bold=True, color="5B44B0")
 
     for ws in wb.worksheets:
         widths = [0] * ws.max_column
@@ -1216,11 +1223,11 @@ def auto_format_excel(output_path: Path) -> None:
                 for row in range(2, ws.max_row + 1):
                     cell = ws.cell(row=row, column=status_col)
                     if cell.value == "FOUND":
-                        cell.fill = found_fill
+                        cell.fill, cell.font = found_fill, found_font
                     elif cell.value == "SIGNAL NOT FOUND":
-                        cell.fill = warn_fill
+                        cell.fill, cell.font = missing_fill, missing_font
                     elif cell.value == "TRIGGER NOT FOUND":
-                        cell.fill = missing_fill
+                        cell.fill, cell.font = warn_fill, trigger_font
 
         if ws.title == "Custom Applicability":
             headers = {cell.value: idx + 1 for idx, cell in enumerate(ws[1])}
@@ -1229,11 +1236,13 @@ def auto_format_excel(output_path: Path) -> None:
                 for row in range(2, ws.max_row + 1):
                     cell = ws.cell(row=row, column=status_col)
                     text_value = "" if cell.value is None else str(cell.value)
-                    if "PRESENT IN SUMMARY" in text_value:
-                        cell.fill = found_fill
-                    elif "SIGNAL NOT PRESENT" in text_value or "TRIGGER NOT PRESENT" in text_value:
-                        cell.fill = warn_fill
+                    if text_value.startswith("PRESENT IN SUMMARY"):
+                        cell.fill, cell.font = found_fill, found_font
+                    elif "SIGNAL NOT PRESENT" in text_value:
+                        cell.fill, cell.font = missing_fill, missing_font
+                    elif "TRIGGER NOT PRESENT" in text_value:
+                        cell.fill, cell.font = warn_fill, trigger_font
                     else:
-                        cell.fill = missing_fill
+                        cell.fill, cell.font = other_fill, other_font
 
     wb.save(output_path)
