@@ -1,0 +1,53 @@
+name: Publish release
+
+# Publishes a GitHub release from the artifacts of an existing, passing build run,
+# so the released binaries are exactly the ones CI built and tested.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Build workflow run ID whose artifacts are released
+        required: true
+      tag:
+        description: Release tag, e.g. v2026.12.20
+        required: true
+      title:
+        description: Release title
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: artifacts
+      - name: Package release files
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHA=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" --jq .head_sha)
+          CONCL=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" --jq .conclusion)
+          test "$CONCL" = success
+          echo "SOURCE_SHA=$SHA" >> "$GITHUB_ENV"
+          bash .github/release/package.sh "$TAG" "$SHA" "$RUN_ID"
+          ls -la release
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          TITLE: ${{ inputs.title }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" release/* --target "$SOURCE_SHA" --title "$TITLE" --notes-file ".github/release/notes/${TAG}.md"
