@@ -32,7 +32,7 @@ from signal_checker_core import (
 )
 import stamps
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.3.1"
 
 from themes import MONO_FONTS, SKINS, UI_FONTS, get_theme, load_settings, pick_family, save_skin
 
