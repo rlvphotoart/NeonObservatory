@@ -2,6 +2,8 @@
 
 A local desktop tool for checking vehicle log signals against a CCS reference. It recognizes standard logs and DBB logs, can include a vehicle-specific applicability file, and exports an Excel workbook with Summary, Diagnostics, optional Debug and Custom Applicability, and Read Me sheets. A Long Values sheet is added when a value exceeds Excel's cell limit.
 
+**Built with Python and [Blood](https://blood-lang.org/).** Python runs the interface, the signal matching and most of the report. A small Blood program writes large Debug sheets on Apple Silicon Macs, which made complete checks 4 to 5 times faster on synthetic logs. [How it works](#faster-debug-sheets-on-apple-silicon)
+
 ## Application screenshots
 
 These are captures of the running desktop application using generated synthetic reference and DBB log inputs. They contain no customer data or actual vehicle logs; the header is labelled **Synthetic demo data**. The demonstration uses the three result cases also covered by [`tools/ci_smoke.py`](tools/ci_smoke.py). The screenshots are captured on a Linux virtual display by [`tools/skin_smoke.py`](tools/skin_smoke.py).
@@ -40,6 +42,18 @@ To build a Mac app on Apple Silicon:
 The build creates `dist/NeonObservatory-macOS-arm64.zip` containing `NeonObservatory.app`. It is ad hoc signed for local use and is not Apple notarized. Distribution to other Macs would require a Developer ID signature and notarization.
 
 The app version comes from [`VERSION`](VERSION) and is written into the macOS bundle and Windows executable when they are built.
+
+### Faster Debug sheets on Apple Silicon
+
+Reports with more than 200 Debug rows can use a small helper written in [Blood](https://blood-lang.org/), in [`native/xlsx_append`](native/xlsx_append). It writes the remaining Debug rows; Python still does the matching and every other sheet. On synthetic logs, a complete check took 1.3 s instead of 5.3 s with 15,000 Debug rows, and 8.3 s instead of 40.6 s with 120,000.
+
+The helper is optional and needs macOS 15 or newer. If it is missing or fails, and on Windows, the app writes the same report in Python. `./build_macos.sh` includes it when Blood 0.0.28 is installed. To use it from source:
+
+```sh
+(cd native/xlsx_append && ~/.blood/bin/blood test && ~/.blood/bin/blood build -o ../neon-xlsx-append)
+```
+
+Blood is early pre-alpha, so its version is pinned and the tests compare both writers cell by cell.
 
 To build a Windows executable on Windows, install the same dependencies plus `pyinstaller` and `pillow`, then run `./build_windows.ps1` in PowerShell. The result is `dist/NeonObservatory.exe`. The executable is not Authenticode signed.
 

@@ -1,0 +1,58 @@
+namespace xlsx_append
+
+fn rows_xml(rows: str, kinds: str) -> str fails { AppendError, std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    let _ = push_rows(mut out, rows, 1, kinds)?
+    out.to_str()?
+}
+
+fn refused_rows(rows: str, kinds: str) -> bool {
+    let xml: Option<str> = try rows_xml(rows, kinds)
+    xml is .None
+}
+
+fn refused_append(sheet: str, last_row: u64) -> bool fails { zip.Error } {
+    let updated: Option<Vec<u8>> = try append(sample()?, sheet, "Debug", last_row, "ns", "5\u{1f}x\u{1f}\u{1e}")
+    updated is .None
+}
+
+fn sample() -> Vec<u8> fails { zip.Error } {
+    let archive = zip.Archive.new()
+    archive.put("xl/workbook.xml", "<n>'Debug'!$$A$$1:$$B$$2</n>", .Deflated)?
+    archive.put("xl/worksheets/sheet2.xml", "<dimension ref=\"A1:B2\"/><sheetData><row r=\"2\"/></sheetData><autoFilter ref=\"A1:B2\"/>", .Deflated)?
+    archive.put("other.xml", "same", .Stored)?
+    archive.to_bytes()
+}
+
+test "column names roll over after Z" {
+    assert column_name(0) == "A"
+    assert column_name(25) == "Z"
+    assert column_name(26) == "AA"
+    assert column_name(701) == "ZZ"
+    assert column_name(702) == "AAA"
+}
+
+test "cells are typed, escaped and skipped when empty" {
+    assert rows_xml("7\u{1f}a<&>b\u{1f}\u{1f}\u{1e}", "nss")? == "<row r=\"2\"><c r=\"A2\" t=\"n\"><v>7</v></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">a&lt;&amp;&gt;b</t></is></c></row>"
+    assert rows_xml("#N/A\u{1f}\u{1e}", "s")? == "<row r=\"2\"><c r=\"A2\" t=\"e\"><v>#N/A</v></c></row>"
+}
+
+test "a row with the wrong number of cells is refused" {
+    assert refused_rows("1\u{1f}\u{1e}", "ns")
+    assert refused_rows("1\u{1f}2\u{1f}\u{1e}", "n")
+    assert refused_rows("1", "n")
+}
+
+test "append extends the sheet and its ranges only" {
+    let updated = append(sample()?, "xl/worksheets/sheet2.xml", "Debug", 2, "ns", "5\u{1f}x\u{1f}\u{1e}")?
+    let archive = zip.Archive.from_bytes(updated)?
+    let sheet = std.bytes.to_str(archive.bytes("xl/worksheets/sheet2.xml", zip.Options.default())?)?
+    assert sheet == "<dimension ref=\"A1:B3\"/><sheetData><row r=\"2\"/><row r=\"3\"><c r=\"A3\" t=\"n\"><v>5</v></c><c r=\"B3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">x</t></is></c></row></sheetData><autoFilter ref=\"A1:B3\"/>"
+    assert std.bytes.to_str(archive.bytes("xl/workbook.xml", zip.Options.default())?)? == "<n>'Debug'!$$A$$1:$$B$$3</n>"
+    assert std.bytes.to_str(archive.bytes("other.xml", zip.Options.default())?)? == "same"
+}
+
+test "an unexpected layout is refused" {
+    assert refused_append("xl/worksheets/sheet2.xml", 9)?
+    assert refused_append("missing.xml", 2)?
+}

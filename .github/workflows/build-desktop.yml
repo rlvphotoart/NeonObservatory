@@ -20,6 +20,23 @@ jobs:
           cache: pip
       - name: Install build dependencies
         run: python -m pip install -r requirements.txt pyinstaller pillow pytest
+      - name: Install Blood
+        env:
+          BLOOD_VERSION: 0.0.28
+          BLOOD_SHA256: 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/blood.tar.gz" \
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-macos-arm64.tar.gz"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "BLOOD=$RUNNER_TEMP/blood/blood" >> "$GITHUB_ENV"
+      - name: Test and build the Blood Debug sheet writer
+        working-directory: native/xlsx_append
+        run: |
+          "$BLOOD" check
+          "$BLOOD" test
+          BLOOD_CPU=generic "$BLOOD" build -o ../neon-xlsx-append
       - name: Smoke test matching and Excel export
         run: python -m tools.ci_smoke
       - name: Core regression tests
@@ -36,6 +53,7 @@ jobs:
           test "$(lipo -archs "$app/Contents/MacOS/NeonObservatory")" = arm64
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$(cat VERSION)"
           codesign --verify --deep --strict "$app"
+          test -x "$app/Contents/Frameworks/native/neon-xlsx-append"
       - uses: actions/upload-artifact@v7
         with:
           name: NeonObservatory-macOS-arm64

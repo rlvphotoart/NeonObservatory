@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import secrets
 import stat
+import subprocess
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from dataclasses import dataclass
@@ -1064,6 +1066,122 @@ def run_signal_check(
     return summary_df, debug_df
 
 
+NATIVE_APPENDER = Path(__file__).parent / "native" / "neon-xlsx-append"
+# openpyxl writes this many Debug rows, enough for its column widths; Blood adds the rest.
+NATIVE_HEAD_ROWS = 200
+EXCEL_MAX_ROWS = 1_048_576
+
+
+def _append_debug_rows_natively(workbook_path: Path, rows: pd.DataFrame) -> None:
+    """Append Debug rows with the Blood helper; raises when they need the Python writer."""
+    import openpyxl.xml
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+    kinds = ""
+    columns: list[list[str]] = []
+    for name in rows.columns:
+        values = rows[name].tolist()
+        if pd.api.types.is_integer_dtype(rows[name]):
+            kinds += "n"
+            columns.append([str(value) for value in values])
+            continue
+        kinds += "s"
+        # The separators are illegal characters too, so this also keeps the framing safe.
+        if any(map(ILLEGAL_CHARACTERS_RE.search, values)):
+            raise ValueError("Debug text has characters that Excel does not allow")
+        columns.append(values)
+    text = "".join("\x1f".join(row) + "\x1f\x1e" for row in zip(*columns))
+    # XML also forbids these two, which openpyxl only notices when it reloads the file.
+    if "\ufffe" in text or "\uffff" in text:
+        raise ValueError("Debug text has characters that XML does not allow")
+    # Without lxml, the openpyxl round trip turns CR and CRLF into LF. With lxml it keeps them.
+    if openpyxl.xml.LXML and "\r" in text:
+        raise ValueError("Debug text has line endings that lxml preserves")
+    payload = text.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+    subprocess.run(
+        [str(NATIVE_APPENDER), str(workbook_path), "xl/worksheets/sheet2.xml", "Debug",
+         str(NATIVE_HEAD_ROWS + 1), kinds],
+        input=payload, capture_output=True, check=True, timeout=600,
+    )
+
+
+def _build_workbook(
+    path: Path,
+    summary_df: pd.DataFrame,
+    debug_df: pd.DataFrame,
+    export_debug: bool,
+    custom_applicability_df: Optional[pd.DataFrame],
+    diagnostics_df: Optional[pd.DataFrame],
+    native_debug: bool = False,
+) -> None:
+    long_values: list[dict[str, Any]] = []
+    with pd.ExcelWriter(path, engine="openpyxl") as writer:
+        _prepare_excel_dataframe(summary_df, "Summary", long_values).to_excel(
+            writer, index=False, sheet_name="Summary"
+        )
+
+        if export_debug:
+            debug_rows = _prepare_excel_dataframe(debug_df, "Debug", long_values)
+            (debug_rows.head(NATIVE_HEAD_ROWS) if native_debug else debug_rows).to_excel(
+                writer, index=False, sheet_name="Debug"
+            )
+
+        if custom_applicability_df is not None and not custom_applicability_df.empty:
+            _prepare_excel_dataframe(custom_applicability_df, "Custom Applicability", long_values).to_excel(
+                writer, index=False, sheet_name="Custom Applicability"
+            )
+
+        if diagnostics_df is not None:
+            diagnostics_df.to_excel(writer, index=False, sheet_name="Diagnostics")
+
+        readme = pd.DataFrame(
+            [
+                {
+                    "Field": "Logic",
+                    "Value": "Rows are matched by reference trigger column = logs triggerOrContext. The reference trigger can be Report event or Upload condition.",
+                },
+                {
+                    "Field": "Reference trigger aliases",
+                    "Value": "Accepted reference columns: Report event, Upload condition. Internally both are normalized to Report event.",
+                },
+                {
+                    "Field": "Signal match",
+                    "Value": "Signal is searched only inside JSON data keys, using deterministic aliases from Signal long name / Signal name / Signal short name.",
+                },
+                {
+                    "Field": "CDP Journey aliases",
+                    "Value": "Battery voltage, external temperature, 14V battery SOC, stop-auto-forbidden, and RPM range names are converted to CDP Between/And keys with Dot and Minus bounds. NbBrakePedalPressed also matches numberBrakePedalPressed. Matched Key(s) shows the actual JSON key.",
+                },
+                {
+                    "Field": "CDP BLMS aliases",
+                    "Value": "Supported BLMS numeric ranges map to exact CDP Between/And keys. HVBTemperatureMax/Min map to hvBatteryTemperatureMax/Min. Matched Key(s) and Match Strategy identify the key and rule used.",
+                },
+                {"Field": "Occurrence", "Value": "Signal Occurrences = number of trigger messages where the signal key was found."},
+                {"Field": "Values", "Value": "Values Seen contains all extracted values in occurrence order."},
+                {"Field": "Null rule", "Value": "0 is valid. None, empty string, EMPTY, NaN, [null], [] are treated as null/empty."},
+                {"Field": "Status", "Value": "FOUND / SIGNAL NOT FOUND / TRIGGER NOT FOUND."},
+                {
+                    "Field": "DBB support",
+                    "Value": "Blank or missing triggerOrContext values are extracted from JSON messages when available (context.triggerOrContext; data.triggerOrContext, trigger, standardTrigger, or context; then the same fields in _headers; then root triggerOrContext). Existing nonblank CSV trigger values take precedence. Context names are matched exactly.",
+                },
+                {
+                    "Field": "Custom applicability",
+                    "Value": "Custom XML/CSV is the applicability reference for the exact car. Every Custom row is exported. Matching to Summary/CCS uses Signal short name. Custom trigger only prefers the same Summary trigger when available; it never rejects applicability.",
+                },
+                {"Field": "Reference Row", "Value": "Original source table row number, including its header. It links each Summary row to its Debug evidence."},
+                {"Field": "Diagnostics", "Value": "Counts of usable, skipped, and malformed input rows. Review this sheet when results look incomplete."},
+                {"Field": "Long Values", "Value": "Excel cells have a 32,767-character limit. Longer text is stored in numbered parts on the Long Values sheet."},
+            ]
+        )
+        readme.to_excel(writer, index=False, sheet_name="Read Me")
+        if long_values:
+            pd.DataFrame(long_values).to_excel(writer, index=False, sheet_name="Long Values")
+
+    auto_format_excel(path)
+    if native_debug:
+        _append_debug_rows_natively(path, debug_rows.iloc[NATIVE_HEAD_ROWS:])
+
+
 def write_output(
     output_path: Path,
     summary_df: pd.DataFrame,
@@ -1073,7 +1191,6 @@ def write_output(
     diagnostics_df: Optional[pd.DataFrame] = None,
 ) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    long_values: list[dict[str, Any]] = []
     for _ in range(10):
         temporary_path = output_path.parent / f".neon-observatory-{secrets.token_hex(8)}.xlsx"
         try:
@@ -1085,68 +1202,19 @@ def write_output(
     else:
         raise FileExistsError("Could not reserve a temporary report path.")
     try:
-        with pd.ExcelWriter(temporary_path, engine="openpyxl") as writer:
-            _prepare_excel_dataframe(summary_df, "Summary", long_values).to_excel(
-                writer, index=False, sheet_name="Summary"
-            )
-
-            if export_debug:
-                _prepare_excel_dataframe(debug_df, "Debug", long_values).to_excel(
-                    writer, index=False, sheet_name="Debug"
-                )
-
-            if custom_applicability_df is not None and not custom_applicability_df.empty:
-                _prepare_excel_dataframe(custom_applicability_df, "Custom Applicability", long_values).to_excel(
-                    writer, index=False, sheet_name="Custom Applicability"
-                )
-
-            if diagnostics_df is not None:
-                diagnostics_df.to_excel(writer, index=False, sheet_name="Diagnostics")
-
-            readme = pd.DataFrame(
-                [
-                    {
-                        "Field": "Logic",
-                        "Value": "Rows are matched by reference trigger column = logs triggerOrContext. The reference trigger can be Report event or Upload condition.",
-                    },
-                    {
-                        "Field": "Reference trigger aliases",
-                        "Value": "Accepted reference columns: Report event, Upload condition. Internally both are normalized to Report event.",
-                    },
-                    {
-                        "Field": "Signal match",
-                        "Value": "Signal is searched only inside JSON data keys, using deterministic aliases from Signal long name / Signal name / Signal short name.",
-                    },
-                    {
-                        "Field": "CDP Journey aliases",
-                        "Value": "Battery voltage, external temperature, 14V battery SOC, stop-auto-forbidden, and RPM range names are converted to CDP Between/And keys with Dot and Minus bounds. NbBrakePedalPressed also matches numberBrakePedalPressed. Matched Key(s) shows the actual JSON key.",
-                    },
-                    {
-                        "Field": "CDP BLMS aliases",
-                        "Value": "Supported BLMS numeric ranges map to exact CDP Between/And keys. HVBTemperatureMax/Min map to hvBatteryTemperatureMax/Min. Matched Key(s) and Match Strategy identify the key and rule used.",
-                    },
-                    {"Field": "Occurrence", "Value": "Signal Occurrences = number of trigger messages where the signal key was found."},
-                    {"Field": "Values", "Value": "Values Seen contains all extracted values in occurrence order."},
-                    {"Field": "Null rule", "Value": "0 is valid. None, empty string, EMPTY, NaN, [null], [] are treated as null/empty."},
-                    {"Field": "Status", "Value": "FOUND / SIGNAL NOT FOUND / TRIGGER NOT FOUND."},
-                    {
-                        "Field": "DBB support",
-                        "Value": "Blank or missing triggerOrContext values are extracted from JSON messages when available (context.triggerOrContext; data.triggerOrContext, trigger, standardTrigger, or context; then the same fields in _headers; then root triggerOrContext). Existing nonblank CSV trigger values take precedence. Context names are matched exactly.",
-                    },
-                    {
-                        "Field": "Custom applicability",
-                        "Value": "Custom XML/CSV is the applicability reference for the exact car. Every Custom row is exported. Matching to Summary/CCS uses Signal short name. Custom trigger only prefers the same Summary trigger when available; it never rejects applicability.",
-                    },
-                    {"Field": "Reference Row", "Value": "Original source table row number, including its header. It links each Summary row to its Debug evidence."},
-                    {"Field": "Diagnostics", "Value": "Counts of usable, skipped, and malformed input rows. Review this sheet when results look incomplete."},
-                    {"Field": "Long Values", "Value": "Excel cells have a 32,767-character limit. Longer text is stored in numbered parts on the Long Values sheet."},
-                ]
-            )
-            readme.to_excel(writer, index=False, sheet_name="Read Me")
-            if long_values:
-                pd.DataFrame(long_values).to_excel(writer, index=False, sheet_name="Long Values")
-
-        auto_format_excel(temporary_path)
+        # A small Debug sheet gains nothing; one over Excel's limit must fail as openpyxl does.
+        native_debug = (
+            export_debug and NATIVE_HEAD_ROWS < len(debug_df) < EXCEL_MAX_ROWS and NATIVE_APPENDER.is_file()
+        )
+        sheets = (summary_df, debug_df, export_debug, custom_applicability_df, diagnostics_df)
+        if native_debug:
+            try:
+                _build_workbook(temporary_path, *sheets, native_debug=True)
+            except (OSError, subprocess.SubprocessError, TypeError, ValueError) as error:
+                logging.getLogger(__name__).warning("Using the Python Debug writer: %s", error)
+                native_debug = False
+        if not native_debug:
+            _build_workbook(temporary_path, *sheets)
         if os.name == "posix" and output_path.exists():
             os.chmod(temporary_path, stat.S_IMODE(output_path.stat().st_mode))
         os.replace(temporary_path, output_path)
