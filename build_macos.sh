@@ -10,6 +10,17 @@ if [ "$(uname -m)" != "arm64" ]; then
   exit 1
 fi
 
+# Optional: the Blood helper speeds up large Debug sheets. Without it the app uses Python.
+BLOOD="${BLOOD:-$HOME/.blood/bin/blood}"
+helper="$PWD/native/neon-xlsx-append"
+set --
+if [ -x "$BLOOD" ]; then
+  (cd native/xlsx_append && BLOOD_CPU=generic "$BLOOD" build -o "$helper")
+  set -- --add-binary "$helper:native"
+else
+  echo "Blood not found: building without the Debug sheet accelerator." >&2
+fi
+
 "$PYTHON" tools/make_icon.py
 iconutil -c icns assets/NeonObservatory.iconset -o assets/NeonObservatory.icns
 "$PYTHON" -m PyInstaller \
@@ -23,6 +34,7 @@ iconutil -c icns assets/NeonObservatory.iconset -o assets/NeonObservatory.icns
   --specpath build/macos-spec \
   --hidden-import openpyxl \
   --hidden-import xlrd \
+  "$@" \
   neon_observatory_macos.py
 
 release_dir="$(mktemp -d -t neon-observatory-release)"

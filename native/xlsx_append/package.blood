@@ -1,0 +1,8 @@
+Package {
+    name: "xlsx_append"
+    version: "0.1.0"
+    entry: "xlsx_append.main"
+    toolchain: "0.0.28"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "zip", source: .Blood, caps: [] }]
+}

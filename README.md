@@ -41,6 +41,18 @@ The build creates `dist/NeonObservatory-macOS-arm64.zip` containing `NeonObserva
 
 The app version comes from [`VERSION`](VERSION) and is written into the macOS bundle and Windows executable when they are built.
 
+### Faster Debug sheets on Apple Silicon
+
+Reports with more than 200 Debug rows can use a small helper written in [Blood](https://blood-lang.org/), in [`native/xlsx_append`](native/xlsx_append). It writes the remaining Debug rows; Python still does the matching and every other sheet. On synthetic logs, a complete check took 1.3 s instead of 5.3 s with 15,000 Debug rows, and 8.3 s instead of 40.6 s with 120,000.
+
+The helper is optional and needs macOS 15 or newer. If it is missing or fails, and on Windows, the app writes the same report in Python. `./build_macos.sh` includes it when Blood 0.0.28 is installed. To use it from source:
+
+```sh
+(cd native/xlsx_append && ~/.blood/bin/blood test && ~/.blood/bin/blood build -o ../neon-xlsx-append)
+```
+
+Blood is early pre-alpha, so its version is pinned and the tests compare both writers cell by cell.
+
 To build a Windows executable on Windows, install the same dependencies plus `pyinstaller` and `pillow`, then run `./build_windows.ps1` in PowerShell. The result is `dist/NeonObservatory.exe`. The executable is not Authenticode signed.
 
 GitHub Actions runs both builds on pushes to `main` and can be started manually from **Actions → Build desktop apps → Run workflow**. Download `NeonObservatory-macOS-arm64` or `NeonObservatory-Windows-x64` from a successful run's artifacts. The macOS artifact contains a ZIP with the `.app`; the Windows artifact contains the `.exe`. GitHub Actions artifacts are build outputs, not Apple notarized or Windows signed releases.

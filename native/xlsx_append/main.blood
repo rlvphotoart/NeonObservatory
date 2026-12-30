@@ -1,0 +1,140 @@
+/// Appends rows to one sheet of an existing .xlsx, leaving every other part untouched.
+///
+/// Usage: xlsx_append WORKBOOK SHEET_XML SHEET_NAME LAST_ROW COLUMN_KINDS < rows
+/// LAST_ROW is the last row already in the sheet. COLUMN_KINDS has one letter per column:
+/// `n` for numbers, `s` for text. Cells end with 0x1F and rows with 0x1E; the caller must
+/// reject text holding characters that XML forbids, which includes both separators.
+namespace xlsx_append
+
+pub const CELL_END: u8 = 31
+pub const ROW_END: u8 = 30
+
+pub enum AppendError { Usage, BadRows, BadSheet, BadWorkbook }
+
+/// Excel's name for a zero-based column: 0 is `A`, 26 is `AA`.
+pub fn column_name(index: u64) -> str {
+    let last = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[index % 26..index % 26 + 1]
+    if index < 26 { last } else { "${column_name(index / 26 - 1)}$last" }
+}
+
+pub fn is_error_code(cell: [u8]) -> bool {
+    if cell.len() == 0 || cell[0] != '#' { return false }
+    for code in ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A"] {
+        if std.bytes.cmp(cell, code) is .Equal { return true }
+    }
+    false
+}
+
+pub fn push_escaped(mut out: std.bytes.Bytes, text: [u8]) {
+    let at: u64 = 0
+    while at < text.len() {
+        let stop = std.bytes.find_byte3(text, at, text.len(), '&', '<', '>')
+        out.push_bytes(text[at..stop])
+        if stop < text.len() {
+            out.push_str(if text[stop] == '&' { "&amp;" } else if text[stop] == '<' { "&lt;" } else { "&gt;" })
+        }
+        at = stop + 1
+    }
+}
+
+/// Writes `rows` as sheet XML numbered after `last_row` and returns the new last row.
+pub fn push_rows(mut out: std.bytes.Bytes, rows: [u8], last_row: u64, kinds: str) -> u64 fails { AppendError } {
+    let names: Vec<str> = []
+    for i in 0..kinds.len() { names.push(column_name(i)) }
+    let row = last_row
+    let at: u64 = 0
+    while at < rows.len() {
+        row += 1
+        out.push_str("<row r=\"")
+        out.push_u64(row)
+        out.push_str("\">")
+        for i in 0..names.len() {
+            let end = std.bytes.find_byte(rows, at, rows.len(), CELL_END)
+            if end == rows.len() { fail .BadRows }
+            let cell = rows[at..end]
+            at = end + 1
+            if cell.len() > 0 {
+                out.push_str("<c r=\"")
+                out.push_str(names[i])
+                out.push_u64(row)
+                if kinds.byte(i) == 'n' {
+                    out.push_str("\" t=\"n\"><v>")
+                    out.push_bytes(cell)
+                    out.push_str("</v></c>")
+                } else if is_error_code(cell) {
+                    out.push_str("\" t=\"e\"><v>")
+                    out.push_bytes(cell)
+                    out.push_str("</v></c>")
+                } else {
+                    out.push_str("\" t=\"inlineStr\"><is><t xml:space=\"preserve\">")
+                    push_escaped(mut out, cell)
+                    out.push_str("</t></is></c>")
+                }
+            }
+        }
+        if at >= rows.len() || rows[at] != ROW_END { fail .BadRows }
+        at += 1
+        out.push_str("</row>")
+    }
+    row
+}
+
+/// Copies `text`, replacing the single expected `old`; anything else means an unknown layout.
+pub fn push_replaced(mut out: std.bytes.Bytes, text: [u8], old: str, new: str) fails { AppendError } {
+    let at = std.bytes.find(text, 0, text.len(), old)
+    if at == text.len() { fail .BadSheet }
+    let rest = at + old.len()
+    if std.bytes.find(text, rest, text.len(), old) != text.len() { fail .BadSheet }
+    out.push_bytes(text[..at])
+    out.push_str(new)
+    out.push_bytes(text[rest..])
+}
+
+/// The whole job on bytes, so tests need no files.
+pub fn append(workbook: [u8], sheet_path: str, sheet_name: str, last_row: u64, kinds: str, rows: [u8]) -> Vec<u8>
+    fails { AppendError, zip.Error } {
+    if kinds.is_empty() { fail .Usage }
+    let archive = zip.Archive.from_bytes(workbook)?
+    let sheet = archive.bytes(sheet_path, zip.Options.default())?
+    let book = archive.bytes("xl/workbook.xml", zip.Options.default())?
+    let open = std.bytes.find(sheet, 0, sheet.len(), "<sheetData>")
+    let close = std.bytes.find(sheet, 0, sheet.len(), "</sheetData>")
+    if open == sheet.len() || close == sheet.len() { fail .BadSheet }
+
+    let body = std.bytes.Bytes.with_capacity(rows.len() + rows.len() / 4)
+    let new_last = push_rows(mut body, rows, last_row, kinds)?
+    let column = column_name(kinds.len() - 1)
+    let old_ref = "ref=\"A1:$column$last_row\""
+    let new_ref = "ref=\"A1:$column$new_last\""
+
+    let out = std.bytes.Bytes.with_capacity(sheet.len() + body.len() + 64)
+    push_replaced(mut out, sheet[..open], old_ref, new_ref)?
+    out.push_bytes(sheet[open..close])
+    out.push_bytes(body.view_of())
+    push_replaced(mut out, sheet[close..], old_ref, new_ref)?
+    archive.put(sheet_path, out.view_of(), .Deflated)?
+
+    let names = std.bytes.Bytes.new()
+    let area = "'$sheet_name'!$$A$$1:$$$column$$"
+    push_replaced(mut names, book, "$area$last_row<", "$area$new_last<")?
+    archive.put("xl/workbook.xml", names.view_of(), .Deflated)?
+    archive.to_bytes()
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    try {
+        if args.len() != 5 { fail AppendError.Usage }
+        let last_row = std.num.parse_u64(args[3])?
+        let rows = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+        let workbook = std.sys.Fs.read(args[0])?
+        let updated = append(workbook, args[1], args[2], last_row, args[4], rows.view_of())?
+        std.sys.Fs.write_atomic(args[0], updated)?
+        0
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("xlsx_append: could not append rows")
+            1
+        }
+    }
+}
