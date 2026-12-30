@@ -2,7 +2,7 @@
 
 A local desktop tool for checking vehicle log signals against a CCS reference. It recognizes standard logs and DBB logs, can include a vehicle-specific applicability file, and exports an Excel workbook with Summary, Diagnostics, optional Debug and Custom Applicability, and Read Me sheets. A Long Values sheet is added when a value exceeds Excel's cell limit.
 
-**Built with Python and [Blood](https://blood-lang.org/).** Python runs the interface, the signal matching and most of the report. A small Blood program writes large Debug sheets on Apple Silicon Macs, which made complete checks 4 to 5 times faster on synthetic logs. [How it works](#faster-debug-sheets-on-apple-silicon)
+**Built with Python and [Blood](https://blood-lang.org/).** Python runs the interface, the signal matching and most of the report. A small Blood program writes large Debug sheets on Apple Silicon Macs, which made checks with large Debug sheets 3.6 to 4.9 times faster on synthetic logs. [See the measured improvements](docs/BLOOD_IMPROVEMENTS.md)
 
 ## Application screenshots
 
@@ -45,7 +45,7 @@ The app version comes from [`VERSION`](VERSION) and is written into the macOS bu
 
 ### Faster Debug sheets on Apple Silicon
 
-Reports with more than 200 Debug rows can use a small helper written in [Blood](https://blood-lang.org/), in [`native/xlsx_append`](native/xlsx_append). It writes the remaining Debug rows; Python still does the matching and every other sheet. On synthetic logs, a complete check took 1.3 s instead of 5.3 s with 15,000 Debug rows, and 8.3 s instead of 40.6 s with 120,000.
+Reports with more than 200 Debug rows can use a small helper written in [Blood](https://blood-lang.org/), in [`native/xlsx_append`](native/xlsx_append). It writes the remaining Debug rows; Python still does the matching and every other sheet. On synthetic logs, a complete check took 1.5 s instead of 5.5 s with 15,000 Debug rows, and 8.4 s instead of 40.8 s with 120,000. [Results, method and limits](docs/BLOOD_IMPROVEMENTS.md)
 
 The helper is optional and needs macOS 15 or newer. If it is missing or fails, and on Windows, the app writes the same report in Python. `./build_macos.sh` includes it when Blood 0.0.28 is installed. To use it from source:
 
