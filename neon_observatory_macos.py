@@ -694,8 +694,13 @@ class Observatory(ctk.CTk):
         seal = self.assets.get("seal")
         if seal is not None:
             tk.Label(brand, image=seal, bg=INK, bd=0).pack(side="left", padx=(0, 10))
-        tk.Label(brand, text="Neon\nObservatory", justify="left", anchor="w", bg=INK, fg=T.ON_INK,
-                 font=(UI_FAMILY, -round(16 * self.px_scale), "bold")).pack(side="left")
+        name = tk.Frame(brand, bg=INK)
+        name.pack(side="left")
+        tk.Label(name, text="Neon\nObservatory", justify="left", anchor="w", bg=INK, fg=T.ON_INK,
+                 font=(UI_FAMILY, -round(16 * self.px_scale), "bold")).pack(anchor="w")
+        self.version_label = tk.Label(name, text=f"Version {APP_VERSION}", anchor="w", bg=INK, fg=T.SIDEBAR_TEXT,
+                                      font=self.f_small)
+        self.version_label.pack(anchor="w", pady=(2, 0))
         self.nav: dict[str, NavItem] = {}
         for row, label in enumerate(NAV_PAGES, start=1):
             item = NavItem(side, self, label, label, command=lambda name=label: self.show_page(name))
@@ -711,7 +716,7 @@ class Observatory(ctk.CTk):
         self.nav["Settings"] = NavItem(side, self, "Settings", "Settings", height=34,
                                        command=lambda: self.show_page("Settings"))
         self.nav["Settings"].grid(row=8, column=0, sticky="ew", padx=14, pady=(0, 2))
-        tk.Label(side, text=f"v{APP_VERSION} · local analysis", bg=INK, fg=T.SIDEBAR_MUTED, anchor="w",
+        tk.Label(side, text="Local analysis", bg=INK, fg=T.SIDEBAR_MUTED, anchor="w",
                  font=self.f_small).grid(row=9, column=0, sticky="ew", padx=22, pady=(0, 16))
 
     def _button(self, parent, text: str, command, primary: bool = False, icon: str | None = None,
