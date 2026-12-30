@@ -2,6 +2,8 @@
 
 A local desktop tool for checking vehicle log signals against a CCS reference. It recognizes standard logs and DBB logs, can include a vehicle-specific applicability file, and exports an Excel workbook with Summary, Diagnostics, optional Debug and Custom Applicability, and Read Me sheets. A Long Values sheet is added when a value exceeds Excel's cell limit.
 
+**Built with Python and [Blood](https://blood-lang.org/).** Python runs the interface, the signal matching and most of the report. A small Blood program writes large Debug sheets on Apple Silicon Macs, which made complete checks 4 to 5 times faster on synthetic logs. [How it works](#faster-debug-sheets-on-apple-silicon)
+
 ## Application screenshots
 
 These are captures of the running desktop application using generated synthetic reference and DBB log inputs. They contain no customer data or actual vehicle logs; the header is labelled **Synthetic demo data**. The demonstration uses the three result cases also covered by [`tools/ci_smoke.py`](tools/ci_smoke.py). The screenshots are captured on a Linux virtual display by [`tools/skin_smoke.py`](tools/skin_smoke.py).
